@@ -3,7 +3,7 @@
 ## Supported versions
 
 Portfolio Watcher is a static single-page app deployed continuously from `main`. Only the version
-currently published at <https://charles2ke.github.io/Portfolio-Watcher/> — the latest commit on
+currently published at <https://charles2ke.github.io/Open-Portfolio-Watcher/> — the latest commit on
 `main` — receives security fixes.
 
 | Version | Supported |
@@ -14,7 +14,7 @@ currently published at <https://charles2ke.github.io/Portfolio-Watcher/> — the
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through
-[GitHub Security Advisories](https://github.com/charles2ke/Portfolio-Watcher/security/advisories/new).
+[GitHub Security Advisories](https://github.com/charles2ke/Open-Portfolio-Watcher/security/advisories/new).
 Do not open a public issue for an unfixed vulnerability.
 
 Include the affected URL or file, the steps to reproduce, and the impact you observed.

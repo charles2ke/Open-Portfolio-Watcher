@@ -27,6 +27,29 @@ test.describe('Portfolio Watcher', () => {
     await page.screenshot({ path: 'test-results/screenshots/login.png', fullPage: true })
   })
 
+  test('loads from any sub-path, as GitHub Pages serves it under the repository name', async ({ page }) => {
+    // Pages does not redirect a project site's old path after a repository rename, so the
+    // page must only request files inside whatever folder it is served from.
+    const sitePath = '/Renamed-Repository/'
+    const outside: string[] = []
+    await page.route('/**', async (route) => {
+      const url = new URL(route.request().url())
+      if (!url.pathname.startsWith(sitePath)) {
+        outside.push(url.pathname)
+        await route.fulfill({ status: 404 })
+        return
+      }
+      url.pathname = url.pathname.slice(sitePath.length - 1)
+      await route.fulfill({ response: await route.fetch({ url: url.href }) })
+    })
+    await page.goto(sitePath)
+    await page.getByRole('button', { name: /guest/i }).click()
+    await page.getByRole('button', { name: /Get started/ }).click()
+    await expect(page.getByTestId('current-user')).toContainText('Guest')
+    await page.screenshot({ path: 'test-results/screenshots/sub-path.png', fullPage: true })
+    expect(outside).toEqual([])
+  })
+
   test('signs in with Microsoft in demo mode', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('button', { name: /Microsoft/ }).click()
