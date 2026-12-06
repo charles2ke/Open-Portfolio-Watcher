@@ -67,9 +67,11 @@ function cspPlugin(): Plugin {
   }
 }
 
-// `BASE_PATH` is set by the GitHub Pages workflow (e.g. /Portfolio-Watcher/).
+// GitHub Pages serves a project site from /<repository>/ and does not redirect
+// that path when the repository is renamed, so asset URLs are relative to the
+// page instead of embedding the repository name.
 export default defineConfig({
-  base: process.env.BASE_PATH ?? '/',
+  base: './',
   plugins: [react(), cspPlugin()],
   build: {
     // The polyfill would add an inline script, which `script-src 'self'` blocks.

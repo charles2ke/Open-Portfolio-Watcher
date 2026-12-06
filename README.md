@@ -1,8 +1,8 @@
 # Portfolio Watcher
 
-[![CI](https://github.com/charles2ke/Portfolio-Watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/charles2ke/Portfolio-Watcher/actions/workflows/ci.yml)
-[![Security](https://github.com/charles2ke/Portfolio-Watcher/actions/workflows/security.yml/badge.svg)](https://github.com/charles2ke/Portfolio-Watcher/actions/workflows/security.yml)
-[![Deploy to GitHub Pages](https://github.com/charles2ke/Portfolio-Watcher/actions/workflows/pages.yml/badge.svg)](https://github.com/charles2ke/Portfolio-Watcher/actions/workflows/pages.yml)
+[![CI](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/ci.yml)
+[![Security](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/security.yml/badge.svg)](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/security.yml)
+[![Deploy to GitHub Pages](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/pages.yml/badge.svg)](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/pages.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 An investment research and portfolio intelligence workspace. Discover securities with an
@@ -10,7 +10,7 @@ institutional screener, research a company across ten analysis tabs, value it wi
 construct and stress-test a portfolio, map macro exposure, and save every analysis as a frozen
 report — plus the original price-alert watchlist with email, SMS and WhatsApp alerts.
 
-🔗 **Live app:** https://charles2ke.github.io/Portfolio-Watcher/
+🔗 **Live app:** https://charles2ke.github.io/Open-Portfolio-Watcher/
 
 ## Contents
 
@@ -257,6 +257,13 @@ and, because it usually finishes after `pages.yml`, it replaces the Vite bundle 
 source `index.html` — the live site then loads `/src/main.tsx`, which the browser cannot execute,
 and renders a blank page. Switching **Source** to **GitHub Actions** stops that job from running.
 `public/.nojekyll` is published alongside the bundle so the output is never Jekyll-processed.
+
+GitHub serves a project site from `/<repository>/` and does not redirect that URL when the
+repository is renamed, so a bundle that hard-codes the repository name in its asset URLs renders a
+blank page after a rename. The build therefore uses relative asset URLs (`base: './'` in
+`vite.config.ts`), and the same files work under any repository name or on a custom domain. A
+side effect is that the `404.html` fallback only renders the app for unknown paths one level below
+the site root, such as `/<repository>/unknown`; the app itself never links to deeper paths.
 
 ## Scripts
 
