@@ -71,13 +71,13 @@ export function WatchForm({ watches, onAdd }: Props) {
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    closeSuggestions()
     const validationError = validateDraft(draft, watches)
     if (validationError) {
       setError(validationError)
       return
     }
     setError(null)
-    closeSuggestions()
     onAdd(draft)
     setDraft(EMPTY)
   }

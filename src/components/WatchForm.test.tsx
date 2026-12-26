@@ -166,4 +166,18 @@ describe('WatchForm ticker suggestions', () => {
     await userEvent.keyboard('{Enter}')
     expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ symbol: 'tsla' }))
   })
+
+  it('closes suggestions on Enter when submission fails validation', async () => {
+    const { onAdd } = setup()
+    const input = screen.getByLabelText('Ticker symbol')
+    await userEvent.type(input, 'MSFT')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+
+    await userEvent.keyboard('{Enter}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+    expect(input).toHaveValue('MSFT')
+    expect(screen.getByRole('alert')).toHaveTextContent('valid email address')
+    expect(onAdd).not.toHaveBeenCalled()
+  })
 })
