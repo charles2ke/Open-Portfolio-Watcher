@@ -318,6 +318,56 @@ h3 {
   outline-offset: 1px;
 }
 
+.ticker-combobox {
+  position: relative;
+}
+
+.ticker-combobox__list {
+  list-style: none;
+  margin: 0;
+  padding: 0.3rem;
+  display: grid;
+  gap: 0.2rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.ticker-combobox__list[hidden] {
+  display: none;
+}
+
+.ticker-combobox__option {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ticker-combobox__option span {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticker-combobox__option:hover,
+.ticker-combobox__option[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -624,7 +674,7 @@ h3 {
   padding: 0.3rem;
   display: grid;
   gap: 0.2rem;
-  background: var(--bg-elevated);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--shadow);

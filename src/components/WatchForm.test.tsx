@@ -95,3 +95,75 @@ describe('WatchForm', () => {
     expect(onAdd).not.toHaveBeenCalled()
   })
 })
+
+describe('WatchForm ticker suggestions', () => {
+  it('suggests tickers by symbol or company name and fills on click', async () => {
+    const { onAdd } = setup()
+    const input = screen.getByRole('combobox', { name: 'Ticker symbol' })
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+
+    await userEvent.type(input, 'micro')
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(screen.getByRole('option', { name: /MSFT Microsoft/ }))
+    expect(input).toHaveValue('MSFT')
+    expect(input).toHaveFocus()
+    expect(screen.queryByRole('listbox')).toBeNull()
+
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ symbol: 'MSFT' }))
+  })
+
+  it('omits tickers already on the watchlist', async () => {
+    setup(existing)
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'apple')
+    expect(screen.queryByRole('option')).toBeNull()
+  })
+
+  it('supports keyboard navigation, selection and dismissal', async () => {
+    setup()
+    const input = screen.getByLabelText('Ticker symbol')
+    await userEvent.type(input, 'goog')
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+
+    await userEvent.keyboard('{ArrowUp}')
+    expect(input).toHaveAttribute('aria-activedescendant', 'watch-symbol-option-1')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant', 'watch-symbol-option-0')
+    expect(screen.getByRole('option', { name: /GOOG Alphabet Inc. Class C/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+    expect(input).toHaveAttribute('aria-activedescendant', 'watch-symbol-option-0')
+    await userEvent.keyboard('{ArrowDown}{Enter}')
+    expect(input).toHaveValue('GOOGL')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(input).not.toHaveAttribute('aria-activedescendant')
+
+    await userEvent.type(input, 'X')
+    expect(screen.queryByRole('option')).toBeNull()
+    await userEvent.keyboard('{ArrowDown}{Escape}')
+    expect(input).toHaveValue('GOOGLX')
+  })
+
+  it('closes suggestions on blur and submits with Enter when nothing is highlighted', async () => {
+    const { onAdd } = setup()
+    const input = screen.getByLabelText('Ticker symbol')
+    await userEvent.type(input, 'tsla')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    await userEvent.tab()
+    expect(screen.queryByRole('listbox')).toBeNull()
+
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(input)
+    await userEvent.keyboard('{Enter}')
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ symbol: 'tsla' }))
+  })
+})

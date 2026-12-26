@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ALERT_CHANNELS, CHANNEL_LABELS, needsEmail, needsPhone } from '../lib/alerts'
+import { suggestTickers } from '../lib/tickers'
+import type { TickerInfo } from '../lib/tickers'
 import { toggleChannel, validateDraft } from '../lib/watchlist'
 import type { WatchDraft } from '../lib/watchlist'
 import type { AlertChannel, Watch } from '../lib/types'
@@ -21,9 +23,50 @@ const EMPTY: WatchDraft = {
 export function WatchForm({ watches, onAdd }: Props) {
   const [draft, setDraft] = useState<WatchDraft>(EMPTY)
   const [error, setError] = useState<string | null>(null)
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(-1)
+  const suggestions = useMemo(
+    () =>
+      suggestTickers(
+        draft.symbol,
+        watches.map((watch) => watch.symbol),
+      ),
+    [draft.symbol, watches],
+  )
+  const showSuggestions = suggestionsOpen && suggestions.length > 0
 
   const update = <K extends keyof WatchDraft>(key: K, value: WatchDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }))
+  }
+
+  const closeSuggestions = () => {
+    setSuggestionsOpen(false)
+    setActiveIndex(-1)
+  }
+
+  const chooseSuggestion = (ticker: TickerInfo) => {
+    update('symbol', ticker.symbol)
+    closeSuggestions()
+  }
+
+  const handleSymbolKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (suggestions.length === 0) return
+      event.preventDefault()
+      setSuggestionsOpen(true)
+      const step = event.key === 'ArrowDown' ? 1 : -1
+      setActiveIndex((current) =>
+        current === -1 && step === -1
+          ? suggestions.length - 1
+          : (current + step + suggestions.length) % suggestions.length,
+      )
+    } else if (event.key === 'Enter' && showSuggestions && activeIndex >= 0) {
+      event.preventDefault()
+      chooseSuggestion(suggestions[activeIndex])
+    } else if (event.key === 'Escape' && showSuggestions) {
+      event.preventDefault()
+      closeSuggestions()
+    }
   }
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -34,6 +77,7 @@ export function WatchForm({ watches, onAdd }: Props) {
       return
     }
     setError(null)
+    closeSuggestions()
     onAdd(draft)
     setDraft(EMPTY)
   }
@@ -47,16 +91,54 @@ export function WatchForm({ watches, onAdd }: Props) {
     >
       <h2 id="watch-form-title">Add a ticker</h2>
 
-      <label className="field">
-        <span>Ticker symbol</span>
+      <div className="field ticker-combobox">
+        <label htmlFor="watch-symbol">Ticker symbol</label>
         <input
+          id="watch-symbol"
           name="symbol"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={showSuggestions}
+          aria-controls="watch-symbol-suggestions"
+          aria-activedescendant={
+            showSuggestions && activeIndex >= 0 ? `watch-symbol-option-${activeIndex}` : undefined
+          }
           value={draft.symbol}
-          placeholder="MSFT"
+          placeholder="MSFT or Microsoft"
           autoComplete="off"
-          onChange={(event) => update('symbol', event.target.value)}
+          onChange={(event) => {
+            update('symbol', event.target.value)
+            setSuggestionsOpen(true)
+            setActiveIndex(-1)
+          }}
+          onKeyDown={handleSymbolKeyDown}
+          onBlur={closeSuggestions}
         />
-      </label>
+        <ul
+          id="watch-symbol-suggestions"
+          role="listbox"
+          aria-label="Ticker suggestions"
+          className="ticker-combobox__list"
+          hidden={!showSuggestions}
+        >
+          {showSuggestions
+            ? suggestions.map((ticker, index) => (
+                <li
+                  key={ticker.symbol}
+                  id={`watch-symbol-option-${index}`}
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  className="ticker-combobox__option"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => chooseSuggestion(ticker)}
+                >
+                  <strong>{ticker.symbol}</strong>{' '}
+                  <span>{ticker.name}</span>
+                </li>
+              ))
+            : null}
+        </ul>
+      </div>
 
       <div className="field-row">
         <label className="field">

@@ -34,6 +34,8 @@ report — plus the original price-alert watchlist with email, SMS and WhatsApp 
 - **Research workspace** — discover, research, value, stress-test, allocate and report in one flow.
 - **Sign in your way** — Microsoft (Entra ID), Google or a local guest session, with one-click logout.
 - **Ticker watchlist** — add any symbol, set an independent dip % and rise % alert threshold.
+- **Ticker suggestions** — type a symbol or company name to pick from popular stocks and ETFs
+  (mouse or keyboard); any other valid symbol can still be entered.
 - **Alert channels** — email, SMS and WhatsApp, with per-channel destination validation.
 - **Google-style movement chart** — sparkline with price, currency and percentage change, refreshed
   every 15 seconds.

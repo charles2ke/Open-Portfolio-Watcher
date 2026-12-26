@@ -78,6 +78,24 @@ test.describe('Portfolio Watcher', () => {
     await expect(page.getByTestId('watchlist-empty')).toBeVisible()
   })
 
+  test('suggests tickers while typing', async ({ page }) => {
+    await signInAsGuest(page)
+    await openPriceAlerts(page)
+    const input = page.getByRole('combobox', { name: 'Ticker symbol' })
+    await input.fill('micro')
+    await expect(page.getByRole('option', { name: /MSFT Microsoft/ })).toBeVisible()
+    await page.screenshot({ path: 'test-results/screenshots/ticker-suggestions.png', fullPage: true })
+    await page.getByRole('option', { name: /MSFT Microsoft/ }).click()
+    await expect(input).toHaveValue('MSFT')
+    await expect(page.getByRole('listbox')).toBeHidden()
+
+    await input.fill('goog')
+    await input.press('ArrowDown')
+    await input.press('ArrowDown')
+    await input.press('Enter')
+    await expect(input).toHaveValue('GOOGL')
+  })
+
   test('validates the ticker form', async ({ page }) => {
     await signInAsGuest(page)
     await openPriceAlerts(page)
