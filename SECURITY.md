@@ -47,7 +47,8 @@ The app is a browser-only client with no backend of its own:
 
 ## Automated checks
 
-Every push and pull request runs CodeQL analysis and `npm audit --audit-level=low`; weekly Dependabot
-updates are configured for npm packages and GitHub Actions. A scheduled security workflow also opens
-a pull request with applicable npm audit fixes. Enable GitHub secret scanning and push protection in
-repository security settings; their status is managed outside this repository.
+Pushes to `main` and pull requests targeting `main` run CodeQL analysis and
+`npm audit --audit-level=low`; weekly Dependabot updates are configured for npm packages and GitHub
+Actions. A scheduled security workflow also opens a pull request with applicable npm audit fixes.
+Enable GitHub secret scanning and push protection in repository security settings; their status is
+managed outside this repository.
