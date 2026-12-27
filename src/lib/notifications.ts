@@ -1,6 +1,7 @@
 import type { AlertChannel, TriggeredAlert } from './types'
 import { describeAlert } from './alerts'
 import { isSecureEndpoint } from './endpoints'
+import { fetchWithTimeout } from './request'
 
 export type DeliveryStatus = 'sent' | 'failed' | 'skipped'
 
@@ -62,7 +63,7 @@ export function buildAlertPayload(alert: TriggeredAlert, sentAt: string): AlertP
 
 async function post(config: NotifierConfig, payload: AlertPayload): Promise<boolean> {
   try {
-    const response = await fetch(config.url, {
+    const response = await fetchWithTimeout(config.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

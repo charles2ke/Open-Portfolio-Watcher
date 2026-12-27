@@ -76,7 +76,10 @@ describe('deliverAlerts', () => {
     expect(results[0]).toMatchObject({ key: 'MSFT:dip:5', status: 'sent' })
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('https://relay.example/alerts')
-    expect(init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(init).toMatchObject({
+      headers: { 'Content-Type': 'application/json' },
+      signal: expect.any(AbortSignal),
+    })
     expect(JSON.parse(String(init.body))).toMatchObject({ symbol: 'MSFT', direction: 'dip' })
   })
 

@@ -67,7 +67,9 @@ describe('fetchQuote', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     const quote = await fetchQuote('msft')
-    expect(fetchMock).toHaveBeenCalledWith('https://api.example/quote/MSFT')
+    expect(fetchMock).toHaveBeenCalledWith('https://api.example/quote/MSFT', {
+      signal: expect.any(AbortSignal),
+    })
     expect(quote).toEqual({
       symbol: 'MSFT',
       price: 110,

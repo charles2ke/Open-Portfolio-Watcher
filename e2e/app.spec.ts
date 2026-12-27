@@ -18,6 +18,14 @@ async function openPriceAlerts(page: Page) {
 }
 
 test.describe('Portfolio Watcher', () => {
+  test('ships a restrictive content security policy', async ({ page }) => {
+    await page.goto('/')
+    const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')
+    expect(policy).toContain("default-src 'self'")
+    expect(policy).toContain("object-src 'none'")
+    expect(policy).not.toContain('frame-ancestors')
+  })
+
   test('shows the login options', async ({ page }) => {
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()

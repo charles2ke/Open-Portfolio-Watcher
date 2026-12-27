@@ -1,9 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { initialTheme, applyTheme, nextTheme, prefersDark } from './theme'
 import { STORAGE_KEYS, writeJSON } from './storage'
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
 describe('theme', () => {
   it('reports no dark preference when matchMedia is unavailable', () => {
+    vi.stubGlobal('matchMedia', undefined)
     expect(prefersDark()).toBe(false)
   })
 
@@ -12,7 +17,6 @@ describe('theme', () => {
     vi.stubGlobal('matchMedia', matchMedia)
     expect(prefersDark()).toBe(true)
     expect(matchMedia).toHaveBeenCalledWith('(prefers-color-scheme: dark)')
-    vi.unstubAllGlobals()
   })
 
   it('prefers the stored theme', () => {
@@ -26,7 +30,6 @@ describe('theme', () => {
     expect(initialTheme()).toBe('light')
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     expect(initialTheme()).toBe('dark')
-    vi.unstubAllGlobals()
   })
 
   it('ignores unknown stored values', () => {
