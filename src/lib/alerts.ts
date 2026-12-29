@@ -71,6 +71,25 @@ export function evaluateWatch(watch: Watch, quote: Quote): TriggeredAlert | null
   return null
 }
 
+/** Returns the absolute price targets that a quote has reached. */
+export function evaluateTargets(watch: Watch, quote: Quote): TriggeredAlert[] {
+  const base = {
+    symbol: quote.symbol,
+    changePercent: quote.changePercent,
+    channels: watch.channels,
+    destinations: destinationsFor(watch),
+    target: { price: quote.price, currency: quote.currency },
+  }
+  const alerts: TriggeredAlert[] = []
+  if (watch.targetBelow && quote.price <= watch.targetBelow) {
+    alerts.push({ ...base, direction: 'dip', threshold: watch.targetBelow })
+  }
+  if (watch.targetAbove && quote.price >= watch.targetAbove) {
+    alerts.push({ ...base, direction: 'rise', threshold: watch.targetAbove })
+  }
+  return alerts
+}
+
 export function evaluateWatches(
   watches: Watch[],
   quotes: Record<string, Quote | undefined>,
@@ -81,6 +100,7 @@ export function evaluateWatches(
     if (!quote) continue
     const alert = evaluateWatch(watch, quote)
     if (alert) alerts.push(alert)
+    alerts.push(...evaluateTargets(watch, quote))
   }
   return alerts
 }
@@ -88,5 +108,9 @@ export function evaluateWatches(
 export function describeAlert(alert: TriggeredAlert): string {
   const direction = alert.direction === 'dip' ? 'dropped' : 'gained'
   const channels = alert.channels.map((channel) => CHANNEL_LABELS[channel]).join(', ')
+  if (alert.target) {
+    const verb = alert.direction === 'dip' ? 'fell' : 'rose'
+    return `${alert.symbol} ${verb} to ${alert.target.price.toFixed(2)} ${alert.target.currency} (target ${alert.threshold}) — notifying ${alert.destinations.join(', ')} via ${channels}`
+  }
   return `${alert.symbol} ${direction} ${Math.abs(alert.changePercent).toFixed(2)}% (threshold ${alert.threshold}%) — notifying ${alert.destinations.join(', ')} via ${channels}`
 }

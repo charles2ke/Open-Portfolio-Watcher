@@ -1,0 +1,195 @@
+import { STORAGE_KEYS } from '../lib/storage'
+import { isValidSymbol } from '../lib/market'
+import { RESEARCH_KEYS } from './store'
+
+/**
+ * Encrypted backup of everything the user created. The file is encrypted in the
+ * browser with a key derived from the passphrase; nothing is uploaded. Sign-in
+ * details and alert delivery state are deliberately left out.
+ */
+
+const FORMAT = 'portfolio-watcher-backup'
+const VERSION = 1
+const ITERATIONS = 600_000
+/** Upper bound accepted from a file, so a crafted one cannot freeze the page. */
+const MAX_ITERATIONS = 5_000_000
+export const MIN_PASSPHRASE_LENGTH = 12
+export const MAX_BACKUP_BYTES = 20 * 1024 * 1024
+
+type Check = (value: unknown) => boolean
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const isText: Check = (value) => typeof value === 'string'
+const isNumber: Check = (value) => typeof value === 'number' && Number.isFinite(value)
+const isSymbol: Check = (value) => typeof value === 'string' && isValidSymbol(value)
+
+function shape(fields: Record<string, Check>): Check {
+  return (value) => isRecord(value) && Object.entries(fields).every(([key, check]) => check(value[key]))
+}
+
+function list(check: Check): Check {
+  return (value) => Array.isArray(value) && value.every(check)
+}
+
+/** Every key a backup may contain, with the minimum shape the app relies on. */
+const CHECKS: Record<string, Check> = {
+  [STORAGE_KEYS.watches]: list(
+    shape({ id: isText, symbol: isSymbol, dipPercent: isNumber, risePercent: isNumber, channels: list(isText), email: isText, phone: isText }),
+  ),
+  [STORAGE_KEYS.theme]: (value) => value === 'light' || value === 'dark',
+  [RESEARCH_KEYS.portfolios]: list(
+    shape({
+      id: isText,
+      name: isText,
+      cash: isNumber,
+      benchmark: isText,
+      positions: list(shape({ ticker: isSymbol, quantity: isNumber })),
+      transactions: list(
+        shape({ id: isText, date: isText, ticker: isText, type: isText, quantity: isNumber, price: isNumber }),
+      ),
+    }),
+  ),
+  [RESEARCH_KEYS.watchlists]: list(shape({ id: isText, name: isText, tickers: list(isText) })),
+  [RESEARCH_KEYS.reports]: list(
+    shape({ id: isText, title: isText, createdAt: isText, assumptions: isRecord, snapshot: isRecord, sources: list(isRecord) }),
+  ),
+  [RESEARCH_KEYS.screens]: list(shape({ id: isText, name: isText })),
+  [RESEARCH_KEYS.rules]: list(shape({ id: isText, type: isText, threshold: isNumber })),
+  [RESEARCH_KEYS.profile]: shape({ investmentAmount: isNumber, riskTolerance: isText, accountType: isText }),
+  [RESEARCH_KEYS.importMappings]: isRecord,
+  [RESEARCH_KEYS.netWorth]: shape({ currency: isText, rates: isRecord, items: list(shape({ id: isText, value: isNumber })) }),
+}
+
+export type BackupData = Record<string, unknown>
+
+/** Reads the stored user data that exists; absent keys are left out. */
+export function collectBackup(): BackupData {
+  const data: BackupData = {}
+  for (const key of Object.keys(CHECKS)) {
+    const raw = globalThis.localStorage.getItem(key)
+    if (raw !== null) data[key] = JSON.parse(raw)
+  }
+  return data
+}
+
+/** Human-readable contents, shown before a restore replaces anything. */
+export function describeBackup(data: BackupData): string {
+  const count = (key: string) => (Array.isArray(data[key]) ? (data[key] as unknown[]).length : 0)
+  return [
+    `${count(STORAGE_KEYS.watches)} alert watches`,
+    `${count(RESEARCH_KEYS.portfolios)} portfolios`,
+    `${count(RESEARCH_KEYS.watchlists)} watchlists`,
+    `${count(RESEARCH_KEYS.screens)} saved screens`,
+    `${count(RESEARCH_KEYS.reports)} reports`,
+  ].join(', ')
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
+function fromBase64(value: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(value), (char) => char.charCodeAt(0))
+}
+
+async function deriveKey(passphrase: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, [
+    'deriveKey',
+  ])
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  )
+}
+
+/** Encrypts the data with AES-256-GCM into a self-describing JSON file. */
+export async function encryptBackup(data: BackupData, passphrase: string, createdAt: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const key = await deriveKey(passphrase, salt, ITERATIONS)
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(JSON.stringify(data)),
+  )
+  return JSON.stringify({
+    format: FORMAT,
+    version: VERSION,
+    createdAt,
+    iterations: ITERATIONS,
+    salt: toBase64(salt),
+    iv: toBase64(iv),
+    data: toBase64(new Uint8Array(encrypted)),
+  })
+}
+
+function parseEnvelope(text: string): { iterations: number; salt: string; iv: string; data: string } | null {
+  try {
+    const value: unknown = JSON.parse(text)
+    const valid =
+      isRecord(value) &&
+      value.format === FORMAT &&
+      value.version === VERSION &&
+      Number.isInteger(value.iterations) &&
+      Number(value.iterations) > 0 &&
+      Number(value.iterations) <= MAX_ITERATIONS &&
+      [value.salt, value.iv, value.data].every(isText)
+    return valid ? (value as ReturnType<typeof parseEnvelope>) : null
+  } catch {
+    return null
+  }
+}
+
+/** Decrypts and validates a backup file. Throws with a message for the user. */
+export async function decryptBackup(text: string, passphrase: string): Promise<BackupData> {
+  const envelope = parseEnvelope(text)
+  if (!envelope) throw new Error('This is not a backup file this version can read.')
+  let data: unknown
+  try {
+    const key = await deriveKey(passphrase, fromBase64(envelope.salt), envelope.iterations)
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: fromBase64(envelope.iv) },
+      key,
+      fromBase64(envelope.data),
+    )
+    data = JSON.parse(new TextDecoder().decode(decrypted))
+  } catch {
+    throw new Error('The passphrase is wrong or the file is damaged.')
+  }
+  if (!isRecord(data)) throw new Error('The backup contents are not valid.')
+  for (const [key, value] of Object.entries(data)) {
+    if (!Object.hasOwn(CHECKS, key) || !CHECKS[key](value)) {
+      throw new Error(`The backup contents are not valid (${key}).`)
+    }
+  }
+  return data
+}
+
+/**
+ * Replaces the stored user data with the backup. Keys the backup does not have
+ * are cleared so the result matches the exported state; if storage fails midway
+ * the previous data is put back.
+ */
+export function restoreBackup(data: BackupData): void {
+  const keys = Object.keys(CHECKS)
+  const previous = keys.map((key) => [key, globalThis.localStorage.getItem(key)] as const)
+  const write = (key: string, value: string | null) => {
+    if (value === null) globalThis.localStorage.removeItem(key)
+    else globalThis.localStorage.setItem(key, value)
+  }
+  try {
+    for (const key of keys) write(key, key in data ? JSON.stringify(data[key]) : null)
+  } catch {
+    for (const key of keys) globalThis.localStorage.removeItem(key)
+    for (const [key, value] of previous) write(key, value)
+    throw new Error('The browser could not store the backup. Your existing data is unchanged.')
+  }
+}

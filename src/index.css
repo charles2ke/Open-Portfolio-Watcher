@@ -1057,3 +1057,14 @@ h3 {
     scroll-snap-align: start;
   }
 }
+
+.watch-form__more {
+  margin-bottom: 1rem;
+}
+
+.watch-form__more summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}

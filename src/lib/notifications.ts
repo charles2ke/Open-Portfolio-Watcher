@@ -1,8 +1,8 @@
-import type { AlertChannel, TriggeredAlert } from './types'
+import type { AlertChannel, TriggeredAlert, Watch } from './types'
 import { describeAlert } from './alerts'
 import { isSecureEndpoint } from './endpoints'
 
-export type DeliveryStatus = 'sent' | 'failed' | 'skipped'
+export type DeliveryStatus = 'sent' | 'failed' | 'skipped' | 'held'
 
 export interface AlertDelivery {
   key: string
@@ -19,6 +19,8 @@ export interface AlertPayload {
   destinations: string[]
   message: string
   sentAt: string
+  /** Present only for absolute price targets; `threshold` is then a price. */
+  target?: { price: number; currency: string }
 }
 
 export interface NotifierConfig {
@@ -42,9 +44,28 @@ export function resolveNotifier(env: Record<string, string | undefined>): Notifi
   return { url }
 }
 
+function keyOf(symbol: string, kind: string, threshold: number): string {
+  return `${symbol}:${kind}:${threshold}`
+}
+
 /** Stable identity of an alert so the same threshold crossing is sent once. */
 export function alertKey(alert: TriggeredAlert): string {
-  return `${alert.symbol}:${alert.direction}:${alert.threshold}`
+  return keyOf(
+    alert.symbol,
+    alert.target ? `target-${alert.direction}` : alert.direction,
+    alert.threshold,
+  )
+}
+
+/** Every key a watch can trigger, used to track and prune its alert state. */
+export function watchAlertKeys(watch: Watch): string[] {
+  const keys = [
+    keyOf(watch.symbol, 'dip', watch.dipPercent),
+    keyOf(watch.symbol, 'rise', watch.risePercent),
+  ]
+  if (watch.targetBelow) keys.push(keyOf(watch.symbol, 'target-dip', watch.targetBelow))
+  if (watch.targetAbove) keys.push(keyOf(watch.symbol, 'target-rise', watch.targetAbove))
+  return keys
 }
 
 export function buildAlertPayload(alert: TriggeredAlert, sentAt: string): AlertPayload {
@@ -57,6 +78,7 @@ export function buildAlertPayload(alert: TriggeredAlert, sentAt: string): AlertP
     destinations: alert.destinations,
     message: describeAlert(alert),
     sentAt,
+    ...(alert.target ? { target: alert.target } : {}),
   }
 }
 

@@ -58,6 +58,19 @@ export function syntheticQuote(symbol: string, seedOffset = 0): Quote {
   }
 }
 
+/** Quote from the configured integration, or `null` when there is none or it fails. */
+export async function fetchLiveQuote(symbol: string): Promise<Quote | null> {
+  const normalized = normalizeSymbol(symbol)
+  const source = resolveQuoteSource(import.meta.env as Record<string, string | undefined>)
+  if (!source) return null
+  try {
+    const response = await fetch(source.url(normalized))
+    return response.ok ? source.parse(await response.json(), normalized) : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Fetches a quote from the configured market data integration (Finnhub, Alpha
  * Vantage or a self-hosted quote API). Falls back to the deterministic
@@ -65,17 +78,7 @@ export function syntheticQuote(symbol: string, seedOffset = 0): Quote {
  * so the static site always renders data.
  */
 export async function fetchQuote(symbol: string, seedOffset = 0): Promise<Quote> {
-  const normalized = normalizeSymbol(symbol)
-  const source = resolveQuoteSource(import.meta.env as Record<string, string | undefined>)
-  if (!source) return syntheticQuote(normalized, seedOffset)
-  try {
-    const response = await fetch(source.url(normalized))
-    if (!response.ok) return syntheticQuote(normalized, seedOffset)
-    const quote = source.parse(await response.json(), normalized)
-    return quote ?? syntheticQuote(normalized, seedOffset)
-  } catch {
-    return syntheticQuote(normalized, seedOffset)
-  }
+  return (await fetchLiveQuote(symbol)) ?? syntheticQuote(symbol, seedOffset)
 }
 
 /** Converts a price series into an SVG polyline path within a viewbox. */

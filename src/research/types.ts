@@ -201,13 +201,44 @@ export interface Position {
   quantity: number
 }
 
+export type TransactionType =
+  | 'buy'
+  | 'sell'
+  | 'dividend'
+  | 'deposit'
+  | 'withdrawal'
+  | 'split'
+  | 'ticker-change'
+  | 'merger'
+  | 'spin-off'
+
 export interface Transaction {
   id: string
   date: string
+  /** Empty for cash deposits and withdrawals. */
   ticker: string
-  type: 'buy' | 'sell' | 'dividend'
+  type: TransactionType
   quantity: number
   price: number
+  /** Commission on trades, or tax withheld on dividends. */
+  fee?: number
+  currency?: string
+  /** Units of the portfolio's base currency per unit of `currency` on the trade date. */
+  fxRate?: number
+  /** New shares received per share held, for corporate actions. */
+  ratio?: number
+  /** Resulting security of a ticker change, merger or spin-off. */
+  newTicker?: string
+  /** Fraction of the cost basis (0–1) that moves to a spun-off security. */
+  costShare?: number
+}
+
+/** A user-entered or provider price for a security outside the sample dataset. */
+export interface ManualPrice {
+  price: number
+  currency: string
+  asOf: string
+  source: string
 }
 
 export interface Portfolio {
@@ -217,6 +248,11 @@ export interface Portfolio {
   benchmark: string
   positions: Position[]
   transactions: Transaction[]
+  /** Base currency of the account; accounts saved before it existed use USD. */
+  currency?: string
+  /** Holdings that predate the recorded history, so their cost is unknown. */
+  openings?: Position[]
+  prices?: Record<string, ManualPrice>
 }
 
 export interface ResearchWatchlist {

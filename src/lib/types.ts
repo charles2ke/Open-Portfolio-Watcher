@@ -21,6 +21,15 @@ export interface Watch {
   email: string
   /** Phone number used for SMS and WhatsApp alerts. */
   phone: string
+  /** Alert when the price is at or below this absolute value. */
+  targetBelow?: number
+  /** Alert when the price is at or above this absolute value. */
+  targetAbove?: number
+  /** Minimum minutes between two notifications for the same threshold. */
+  cooldownMinutes?: number
+  /** Local `HH:MM` times between which nothing is sent. */
+  quietStart?: string
+  quietEnd?: string
 }
 
 export interface Quote {
@@ -37,6 +46,8 @@ export interface TriggeredAlert {
   direction: 'dip' | 'rise'
   changePercent: number
   threshold: number
+  /** Set when an absolute price target, not a percentage, was crossed. */
+  target?: { price: number; currency: string }
   channels: AlertChannel[]
   destinations: string[]
 }

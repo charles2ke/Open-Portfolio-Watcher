@@ -10,6 +10,11 @@ export interface WatchDraft {
   channels: AlertChannel[]
   email: string
   phone: string
+  targetBelow?: number
+  targetAbove?: number
+  cooldownMinutes?: number
+  quietStart?: string
+  quietEnd?: string
 }
 
 export function createWatch(draft: WatchDraft, id: string): Watch {
@@ -21,6 +26,11 @@ export function createWatch(draft: WatchDraft, id: string): Watch {
     channels: [...draft.channels],
     email: draft.email.trim(),
     phone: draft.phone.trim(),
+    targetBelow: draft.targetBelow || undefined,
+    targetAbove: draft.targetAbove || undefined,
+    cooldownMinutes: draft.cooldownMinutes,
+    quietStart: draft.quietStart || undefined,
+    quietEnd: draft.quietEnd || undefined,
   }
 }
 
@@ -29,10 +39,16 @@ export function validateDraft(draft: WatchDraft, existing: Watch[]): string | nu
   if (existing.some((watch) => watch.symbol === normalizeSymbol(draft.symbol))) {
     return 'That ticker is already on your watchlist.'
   }
-  if (draft.dipPercent <= 0 && draft.risePercent <= 0) {
+  const targets = [draft.targetBelow ?? 0, draft.targetAbove ?? 0]
+  if (targets.some((target) => target < 0)) return 'Price targets cannot be negative.'
+  if (draft.dipPercent <= 0 && draft.risePercent <= 0 && targets.every((target) => target === 0)) {
     return 'Set a dip or rise percentage greater than 0.'
   }
   if (draft.dipPercent < 0 || draft.risePercent < 0) return 'Percentages cannot be negative.'
+  if ((draft.cooldownMinutes ?? 0) < 0) return 'The cooldown cannot be negative.'
+  if (Boolean(draft.quietStart) !== Boolean(draft.quietEnd)) {
+    return 'Set both the start and the end of quiet hours.'
+  }
   if (draft.channels.length === 0) return 'Choose at least one alert channel.'
   return validateDestinations(draft.channels, draft.email, draft.phone)
 }

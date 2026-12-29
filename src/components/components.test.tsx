@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { LoginScreen } from './LoginScreen'
 import { SetupPage } from './SetupPage'
@@ -8,6 +8,7 @@ import { ThemeToggle } from './ThemeToggle'
 import { Sparkline } from './Sparkline'
 import { AlertsPanel } from './AlertsPanel'
 import { TickerCard } from './TickerCard'
+import { WatchForm } from './WatchForm'
 import type { Quote, User, Watch } from '../lib/types'
 
 const user: User = { id: '1', name: 'Ada', email: 'ada@example.com', provider: 'google' }
@@ -141,14 +142,39 @@ describe('AlertsPanel', () => {
   })
 })
 
+const sent = (key: string) => ({ [key]: { key, status: 'sent' as const, detail: 'Delivered.' } })
+
 describe('TickerCard', () => {
+  it('only claims an alert was sent when the relay accepted it', () => {
+    const held = { key: 'MSFT:rise:5', status: 'held' as const, detail: 'Quiet hours until 07:00.' }
+    const detailed = {
+      ...watch,
+      targetAbove: 100,
+      targetBelow: 200,
+      cooldownMinutes: 15,
+      quietStart: '22:00',
+      quietEnd: '07:00',
+    }
+    render(
+      <TickerCard watch={detailed} quote={quote(8)} deliveries={{ [held.key]: held }} onRemove={vi.fn()} />,
+    )
+    expect(screen.getAllByRole('status').map((node) => node.textContent)).toEqual([
+      'Rise threshold crossed. Quiet hours until 07:00.',
+      'Dip target threshold crossed.',
+      'Rise target threshold crossed.',
+    ])
+    expect(
+      screen.getByText('At or below 200 · At or above 100 · Cooldown 15 min · Quiet 22:00–07:00'),
+    ).toBeInTheDocument()
+  })
+
   it('shows a loading state without a quote', () => {
     render(<TickerCard watch={watch} onRemove={vi.fn()} />)
     expect(screen.getByText('Loading quote…')).toBeInTheDocument()
   })
 
   it('renders the price, channels and rise alert', () => {
-    render(<TickerCard watch={watch} quote={quote(8)} onRemove={vi.fn()} />)
+    render(<TickerCard watch={watch} quote={quote(8)} deliveries={sent('MSFT:rise:5')} onRemove={vi.fn()} />)
     expect(screen.getByText(/123\.46/)).toBeInTheDocument()
     expect(screen.getByText(/8\.00%/)).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent(
@@ -161,7 +187,7 @@ describe('TickerCard', () => {
   })
 
   it('renders a dip alert', () => {
-    render(<TickerCard watch={watch} quote={quote(-8)} onRemove={vi.fn()} />)
+    render(<TickerCard watch={watch} quote={quote(-8)} deliveries={sent('MSFT:dip:5')} onRemove={vi.fn()} />)
     expect(screen.getByRole('status')).toHaveTextContent('Dip alert sent to')
   })
 
@@ -175,5 +201,34 @@ describe('TickerCard', () => {
     render(<TickerCard watch={watch} quote={quote(1)} onRemove={onRemove} />)
     await userEvent.click(screen.getByRole('button', { name: /Remove MSFT/ }))
     expect(onRemove).toHaveBeenCalledWith('w1')
+  })
+})
+
+describe('WatchForm alert options', () => {
+  it('submits price targets, cooldown and quiet hours', () => {
+    const onAdd = vi.fn()
+    render(<WatchForm watches={[]} onAdd={onAdd} />)
+    const set = (label: RegExp, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    set(/ticker symbol/i, 'MSFT')
+    set(/email address/i, 'me@example.com')
+    set(/price at or below/i, '90')
+    set(/price at or below/i, '')
+    set(/price at or below/i, '90')
+    set(/price at or above/i, '110')
+    set(/price at or above/i, '')
+    set(/cooldown/i, '30')
+    set(/quiet from/i, '22:00')
+    set(/quiet until/i, '07:00')
+    fireEvent.click(screen.getByRole('button', { name: /add/i }))
+    expect(onAdd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetBelow: 90,
+        targetAbove: undefined,
+        cooldownMinutes: 30,
+        quietStart: '22:00',
+        quietEnd: '07:00',
+      }),
+    )
   })
 })

@@ -1,0 +1,407 @@
+import { normalizeSymbol } from '../lib/market'
+import {
+  baseCurrency,
+  cashEffect,
+  isCorporateAction,
+  isIsoDate,
+  openingBalances,
+  recordTransactions,
+  transactionCurrency,
+  transactionRate,
+  validateTransaction,
+} from './ledger'
+import { getCompany } from './universe'
+import type { Portfolio, Transaction, TransactionType } from './types'
+
+/** Broker CSV import: parsing, column mapping, dry run and duplicate detection. */
+
+export const MAX_CSV_BYTES = 5 * 1024 * 1024
+
+export type DateFormat = 'ymd' | 'mdy' | 'dmy'
+export type DecimalSeparator = '.' | ','
+
+export type ImportField =
+  | 'date'
+  | 'type'
+  | 'ticker'
+  | 'quantity'
+  | 'price'
+  | 'amount'
+  | 'fee'
+  | 'currency'
+  | 'fxRate'
+  | 'ratio'
+  | 'newTicker'
+
+export interface ImportMapping {
+  columns: Partial<Record<ImportField, string>>
+  dateFormat: DateFormat
+  decimal: DecimalSeparator
+}
+
+export const IMPORT_FIELDS: { id: ImportField; label: string; required: boolean }[] = [
+  { id: 'date', label: 'Date', required: true },
+  { id: 'type', label: 'Type', required: true },
+  { id: 'ticker', label: 'Ticker', required: true },
+  { id: 'quantity', label: 'Quantity', required: true },
+  { id: 'price', label: 'Price', required: true },
+  { id: 'amount', label: 'Total amount (dividends and cash)', required: false },
+  { id: 'fee', label: 'Fee or tax withheld', required: false },
+  { id: 'currency', label: 'Currency', required: false },
+  { id: 'fxRate', label: 'Exchange rate to account currency', required: false },
+  { id: 'ratio', label: 'Split or exchange ratio', required: false },
+  { id: 'newTicker', label: 'New ticker', required: false },
+]
+
+export interface ImportPreset {
+  id: string
+  label: string
+  dateFormat: DateFormat
+  /** Accepted column names per field, compared without case or punctuation. */
+  columns: Partial<Record<ImportField, string[]>>
+}
+
+const GENERIC_COLUMNS: Record<ImportField, string[]> = {
+  date: ['date', 'tradedate', 'transactiondate', 'activitydate'],
+  type: ['type', 'action', 'transactiontype', 'activitytype', 'side'],
+  ticker: ['ticker', 'symbol', 'code', 'instrument'],
+  quantity: ['quantity', 'shares', 'units', 'qty'],
+  price: ['price', 'unitprice', 'shareprice', 'pricepershare'],
+  amount: ['amount', 'total', 'netamount', 'value'],
+  fee: ['fee', 'fees', 'commission', 'feescomm'],
+  currency: ['currency', 'tradecurrency'],
+  fxRate: ['fxrate', 'exchangerate'],
+  ratio: ['ratio', 'splitratio'],
+  newTicker: ['newticker', 'newsymbol'],
+}
+
+export const IMPORT_PRESETS: ImportPreset[] = [
+  { id: 'generic', label: 'Generic CSV', dateFormat: 'ymd', columns: GENERIC_COLUMNS },
+  {
+    id: 'ghostfolio',
+    label: 'Ghostfolio-style activities',
+    dateFormat: 'ymd',
+    columns: {
+      date: ['date'],
+      type: ['action', 'type'],
+      ticker: ['code', 'symbol'],
+      quantity: ['quantity'],
+      price: ['price', 'unitprice'],
+      fee: ['fee'],
+      currency: ['currency'],
+    },
+  },
+  {
+    id: 'wealthfolio',
+    label: 'Wealthfolio-style activities',
+    dateFormat: 'ymd',
+    columns: {
+      date: ['date'],
+      type: ['activitytype'],
+      ticker: ['symbol'],
+      quantity: ['quantity'],
+      price: ['unitprice'],
+      amount: ['amount'],
+      fee: ['fee'],
+      currency: ['currency'],
+    },
+  },
+  {
+    id: 'us-broker',
+    label: 'US broker history (Action, Symbol, Fees & Comm)',
+    dateFormat: 'mdy',
+    columns: {
+      date: ['date', 'rundate', 'tradedate'],
+      type: ['action'],
+      ticker: ['symbol'],
+      quantity: ['quantity'],
+      price: ['price'],
+      amount: ['amount'],
+      fee: ['feescomm', 'commission', 'fees'],
+    },
+  },
+]
+
+export interface CsvTable {
+  headers: string[]
+  rows: { line: number; cells: string[] }[]
+}
+
+function detectDelimiter(text: string): string {
+  const header = text.split(/\r?\n/, 1)[0]
+  return [',', ';', '\t'].reduce((best, candidate) =>
+    header.split(candidate).length > header.split(best).length ? candidate : best,
+  )
+}
+
+/** Parses delimited text with quoted fields; `line` is the row's first source line. */
+export function parseCsv(input: string): CsvTable {
+  const text = input.replace(/^\uFEFF/, '').trimStart()
+  const delimiter = detectDelimiter(text)
+  const rows: CsvTable['rows'] = []
+  let cells: string[] = []
+  let cell = ''
+  let quoted = false
+  let line = 1
+  let startLine = 1
+  const endRow = () => {
+    cells.push(cell.trim())
+    if (cells.some((value) => value !== '')) rows.push({ line: startLine, cells })
+    cells = []
+    cell = ''
+  }
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (char === '\n') line += 1
+    if (quoted) {
+      if (char !== '"') cell += char
+      else if (text[index + 1] === '"') {
+        cell += '"'
+        index += 1
+      } else quoted = false
+    } else if (char === '"' && cell.trim() === '') {
+      cell = ''
+      quoted = true
+    } else if (char === delimiter) {
+      cells.push(cell.trim())
+      cell = ''
+    } else if (char === '\n') {
+      endRow()
+      startLine = line
+    } else cell += char
+  }
+  endRow()
+  return { headers: rows[0]?.cells ?? [], rows: rows.slice(1) }
+}
+
+function normalizeHeader(header: string): string {
+  return header.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+/** Matches a preset's column names against the file; unmatched fields stay unmapped. */
+export function mappingFromPreset(preset: ImportPreset, headers: string[]): ImportMapping {
+  const columns: ImportMapping['columns'] = {}
+  for (const { id } of IMPORT_FIELDS) {
+    const match = headers.find((header) => preset.columns[id]?.includes(normalizeHeader(header)))
+    if (match !== undefined) columns[id] = match
+  }
+  return { columns, dateFormat: preset.dateFormat, decimal: '.' }
+}
+
+/** A remembered mapping applies only when the file still has all its columns. */
+export function mappingFits(mapping: ImportMapping | undefined, headers: string[]): mapping is ImportMapping {
+  return mapping !== undefined && Object.values(mapping.columns).every((column) => headers.includes(column))
+}
+
+/** Strict number parsing: anything ambiguous is `null`, never a guess. */
+export function parseNumber(raw: string, decimal: DecimalSeparator): number | null {
+  const negative = /^\(.*\)$/.test(raw.trim())
+  let text = raw.trim().replace(/^\(|\)$/g, '').replace(/[\s$€£]/g, '')
+  text = decimal === ',' ? text.replaceAll('.', '#').replaceAll(',', '.').replaceAll('#', ',') : text
+  if (!/^[+-]?(\d+|\d{1,3}(,\d{3})+)?(\.\d+)?$/.test(text) || !/\d/.test(text)) return null
+  const value = Number(text.replaceAll(',', ''))
+  return negative ? -value : value
+}
+
+/** Converts a broker date to `YYYY-MM-DD`; any time after the date is ignored. */
+export function parseDate(raw: string, format: DateFormat): string | null {
+  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/.exec(raw)
+  const local = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T\s].*)?$/.exec(raw)
+  let parts: string[]
+  if (format === 'ymd') {
+    if (!iso) return null
+    parts = [iso[1], iso[2], iso[3]]
+  } else {
+    if (!local) return null
+    parts = format === 'mdy' ? [local[3], local[1], local[2]] : [local[3], local[2], local[1]]
+  }
+  const value = parts.map((part) => part.padStart(2, '0')).join('-')
+  return isIsoDate(value) ? value : null
+}
+
+/** Reads "4:1", "3/2", "2 for 1" or a plain number as new shares per old share. */
+export function parseRatio(raw: string, decimal: DecimalSeparator): number | null {
+  const parts = raw.split(/:|\/|\bfor\b/i).map((part) => parseNumber(part, decimal))
+  const [next, held = 1] = parts
+  return parts.length <= 2 && next && held ? next / held : null
+}
+
+const TYPE_PATTERNS: [RegExp, TransactionType][] = [
+  [/^(stock |reverse |forward )?split$/, 'split'],
+  [/^(ticker|symbol|name)[ -]change$/, 'ticker-change'],
+  [/^(stock )?merger$/, 'merger'],
+  [/^spin[ -]?off$/, 'spin-off'],
+  [/^(buy|bought|purchase|you bought|reinvest shares|b)$/, 'buy'],
+  [/^(sell|sold|sale|you sold|s)$/, 'sell'],
+  [/^((cash|qualified|non-qualified|ordinary) )?(dividend|div)( received)?$/, 'dividend'],
+  [/^(deposit|cash deposit|transfer in|contribution)$/, 'deposit'],
+  [/^(withdrawal|withdraw|cash withdrawal|transfer out)$/, 'withdrawal'],
+]
+
+export function parseType(raw: string): TransactionType | null {
+  const text = raw.trim().toLowerCase().replaceAll('_', ' ')
+  return TYPE_PATTERNS.find(([pattern]) => pattern.test(text))?.[1] ?? null
+}
+
+export interface ImportRow {
+  line: number
+  status: 'new' | 'duplicate' | 'error'
+  message: string
+  transaction: Transaction | null
+}
+
+export interface ImportPreview {
+  rows: ImportRow[]
+  added: Transaction[]
+  duplicates: number
+  errors: number
+  warnings: string[]
+}
+
+type RowResult = { transaction: Transaction } | { error: string }
+
+function readRow(
+  row: CsvTable['rows'][number],
+  headers: string[],
+  mapping: ImportMapping,
+  id: string,
+): RowResult {
+  const text = (field: ImportField) => {
+    const column = mapping.columns[field]
+    return column === undefined ? '' : (row.cells[headers.indexOf(column)] ?? '')
+  }
+  const type = parseType(text('type'))
+  if (!type) return { error: `Unrecognised type “${text('type')}”.` }
+  const date = parseDate(text('date'), mapping.dateFormat)
+  if (!date) return { error: `“${text('date')}” is not a valid date in the selected format.` }
+
+  const numbers: Partial<Record<ImportField, number>> = {}
+  for (const field of ['quantity', 'price', 'amount', 'fee', 'fxRate'] as const) {
+    if (text(field) === '') continue
+    const value = parseNumber(text(field), mapping.decimal)
+    if (value === null) return { error: `“${text(field)}” is not a valid number for ${field}.` }
+    numbers[field] = Math.abs(value)
+  }
+  const isTrade = type === 'buy' || type === 'sell'
+  const isCash = type === 'deposit' || type === 'withdrawal'
+  let { quantity = 0, price = 0 } = numbers
+  if (isTrade && numbers.price === undefined) return { error: 'The price is missing.' }
+  if (!isTrade && numbers.amount !== undefined) {
+    quantity = 1
+    price = numbers.amount
+  } else if (isCash && numbers.price === undefined) {
+    price = quantity
+    quantity = 1
+  } else if (type === 'dividend' && numbers.price === undefined) {
+    return { error: 'The dividend amount is missing.' }
+  }
+  const transaction: Transaction = {
+    id,
+    date,
+    ticker: isCash ? '' : normalizeSymbol(text('ticker')),
+    type,
+    quantity,
+    price,
+  }
+  if (numbers.fee) transaction.fee = numbers.fee
+  if (text('currency') !== '') transaction.currency = text('currency').toUpperCase()
+  if (numbers.fxRate !== undefined) transaction.fxRate = numbers.fxRate
+  if (isCorporateAction(type)) {
+    transaction.quantity = 0
+    transaction.price = 0
+    const ratio = parseRatio(text('ratio'), mapping.decimal)
+    if (ratio !== null) transaction.ratio = ratio
+    if (text('newTicker') !== '') transaction.newTicker = normalizeSymbol(text('newTicker'))
+  }
+  const problem = validateTransaction(transaction)
+  return problem === null ? { transaction } : { error: problem }
+}
+
+function fingerprint(transaction: Transaction, base: string): string {
+  return JSON.stringify([
+    transaction.date,
+    transaction.type,
+    transaction.ticker,
+    transaction.quantity,
+    transaction.price,
+    transaction.fee ?? 0,
+    transactionCurrency(transaction, base),
+    transaction.ratio ?? null,
+    transaction.newTicker ?? null,
+  ])
+}
+
+/**
+ * Dry run. A row is a duplicate when the account already holds an identical
+ * transaction; two identical fills in one file count as two transactions, so
+ * they are only skipped once both are already recorded.
+ */
+export function previewImport(
+  table: CsvTable,
+  mapping: ImportMapping,
+  portfolio: Portfolio,
+  idPrefix: string,
+): ImportPreview {
+  const base = baseCurrency(portfolio)
+  const recorded = new Map<string, number>()
+  for (const transaction of portfolio.transactions) {
+    const key = fingerprint(transaction, base)
+    recorded.set(key, (recorded.get(key) ?? 0) + 1)
+  }
+  const rows = table.rows.map((row): ImportRow => {
+    const result = readRow(row, table.headers, mapping, `${idPrefix}-${row.line}`)
+    if ('error' in result) return { line: row.line, status: 'error', message: result.error, transaction: null }
+    const key = fingerprint(result.transaction, base)
+    const remaining = recorded.get(key) ?? 0
+    if (remaining > 0) {
+      recorded.set(key, remaining - 1)
+      return { line: row.line, status: 'duplicate', message: 'Already recorded.', transaction: result.transaction }
+    }
+    return { line: row.line, status: 'new', message: 'Ready to import.', transaction: result.transaction }
+  })
+  const added = rows.flatMap((row) => (row.status === 'new' && row.transaction ? [row.transaction] : []))
+  return {
+    rows,
+    added,
+    duplicates: rows.filter((row) => row.status === 'duplicate').length,
+    errors: rows.filter((row) => row.status === 'error').length,
+    warnings: importWarnings(added, portfolio),
+  }
+}
+
+function importWarnings(added: Transaction[], portfolio: Portfolio): string[] {
+  const base = baseCurrency(portfolio)
+  const warnings: string[] = []
+  const tickers = [...new Set(added.map((transaction) => transaction.ticker).filter((ticker) => ticker !== ''))]
+  const samples = tickers.filter((ticker) => getCompany(ticker))
+  if (samples.length > 0) {
+    warnings.push(
+      `${samples.join(', ')}: these tickers match fictional companies in the sample dataset, so the app will show synthetic prices for them.`,
+    )
+  }
+  const unrated = added.filter(
+    (transaction) => !isCorporateAction(transaction.type) && transactionRate(transaction, base) === null,
+  ).length
+  if (unrated > 0) {
+    warnings.push(
+      `${unrated} transactions are not in ${base} and have no exchange rate. Their cost and gains will show as not available.`,
+    )
+  }
+  const existing = openingBalances(portfolio).map((position) => position.ticker)
+  const overlapping = tickers.filter((ticker) => existing.includes(ticker))
+  if (overlapping.length > 0) {
+    warnings.push(
+      `${overlapping.join(', ')}: this account already holds shares with no recorded history. Imported trades are added to them, so remove those positions first if the file covers the same shares.`,
+    )
+  }
+  return warnings
+}
+
+/** Applies a dry run to the account, optionally moving its cash balance too. */
+export function applyImport(portfolio: Portfolio, added: Transaction[], moveCash: boolean): Portfolio {
+  const next = recordTransactions(portfolio, added)
+  if (!moveCash) return next
+  const base = baseCurrency(portfolio)
+  const change = added.reduce((sum, transaction) => sum + (cashEffect(transaction, base) ?? 0), 0)
+  return { ...next, cash: Math.round((portfolio.cash + change) * 100) / 100 }
+}

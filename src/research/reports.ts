@@ -40,6 +40,10 @@ function escapeCsv(value: string): string {
   return /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
 }
 
+export function toCsv(rows: string[][]): string {
+  return rows.map((row) => row.map(escapeCsv).join(',')).join('\n')
+}
+
 export function reportToCsv(report: ResearchReport): string {
   const rows: string[][] = [['Section', 'Field', 'Value']]
   rows.push(['Report', 'Title', report.title])
@@ -57,10 +61,10 @@ export function reportToCsv(report: ResearchReport): string {
   for (const source of report.sources) {
     rows.push(['Source', source.provider, describeProvenance(source)])
   }
-  return rows.map((row) => row.map(escapeCsv).join(',')).join('\n')
+  return toCsv(rows)
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')

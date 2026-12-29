@@ -8,7 +8,9 @@ import { TickerCard } from './components/TickerCard'
 import { WatchForm } from './components/WatchForm'
 import { completeSignIn, loadUser, signIn, signOut } from './lib/auth'
 import { evaluateWatches } from './lib/alerts'
-import { alertKey, deliverAlerts } from './lib/notifications'
+import { loadAlertState, planAlerts, saveAlertState } from './lib/alertHygiene'
+import type { AlertState } from './lib/alertHygiene'
+import { deliverAlerts } from './lib/notifications'
 import { fetchQuote } from './lib/market'
 import { applyTheme, initialTheme, nextTheme } from './lib/theme'
 import { createWatch, loadWatches, removeWatch, saveWatches } from './lib/watchlist'
@@ -30,7 +32,8 @@ export default function App() {
   const [tick, setTick] = useState(0)
   const [setupComplete, setSetupComplete] = useState(watches.length > 0)
   const [deliveries, setDeliveries] = useState<Record<string, AlertDelivery>>({})
-  const sentKeys = useRef<Set<string>>(new Set())
+  const alertState = useRef<AlertState>({})
+  const session = useRef(0)
 
   useEffect(() => {
     applyTheme(theme)
@@ -74,7 +77,8 @@ export default function App() {
     setQuotes({})
     setDeliveries({})
     setSetupComplete(false)
-    sentKeys.current.clear()
+    alertState.current = {}
+    session.current += 1
   }, [])
 
   const handleSetupComplete = useCallback(() => {
@@ -93,28 +97,30 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return
-    let cancelled = false
-    const sent = sentKeys.current
-    const previouslySent = new Set(sent)
-    for (const alert of alerts) sent.add(alertKey(alert))
-    void deliverAlerts(
-      alerts,
-      previouslySent,
-      import.meta.env as Record<string, string | undefined>,
-    ).then(
-      (results) => {
-        if (cancelled || results.length === 0) return
-        setDeliveries((current) => {
-          const next = { ...current }
-          for (const result of results) next[result.key] = result
-          return next
-        })
-      },
-    )
-    return () => {
-      cancelled = true
+    const startedIn = session.current
+    const record = (results: AlertDelivery[], replace: boolean) => {
+      if (results.length === 0) return
+      setDeliveries((current) => {
+        const next = { ...current }
+        for (const result of results) if (replace || !next[result.key]) next[result.key] = result
+        return next
+      })
     }
-  }, [user, alerts])
+    // Read from storage each time so a reload or a second tab does not send twice.
+    const plan = planAlerts(watches, alerts, quotes, loadAlertState(alertState.current), new Date())
+    alertState.current = plan.state
+    saveAlertState(plan.state)
+    record(plan.held, true)
+    // Keep showing "Sent" or "Failed" when this session already knows the outcome.
+    record(plan.notified, false)
+    void deliverAlerts(
+      plan.send,
+      new Set(),
+      import.meta.env as Record<string, string | undefined>,
+    ).then((results) => {
+      if (session.current === startedIn) record(results, true)
+    })
+  }, [user, watches, quotes, alerts])
 
   if (!user) return <LoginScreen onSignIn={handleSignIn} />
 
@@ -148,6 +154,7 @@ export default function App() {
                       key={watch.id}
                       watch={watch}
                       quote={quotes[watch.symbol]}
+                      deliveries={deliveries}
                       onRemove={handleRemove}
                     />
                   ))}

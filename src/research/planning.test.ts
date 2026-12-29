@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest'
+import { addMonths, incomeCalendar, previewTrade } from './planning'
+import { dividendSummary } from './dividends'
+import { defaultPortfolio } from './store'
+import { UNIVERSE } from './universe'
+
+describe('incomeCalendar', () => {
+  it('clamps month ends', () => {
+    expect(addMonths('2024-01-31', 1)).toBe('2024-02-29')
+    expect(addMonths('2024-03-31', -13)).toBe('2023-02-28')
+  })
+
+  it('projects a year of payments matching the annual dividend', () => {
+    const payer = UNIVERSE.find((company) => company.dividend)!.security.ticker
+    const summary = dividendSummary(payer)!
+    for (const today of ['2026-09-18', '2026-12-29', '2025-01-01']) {
+      const events = incomeCalendar([{ ticker: payer, quantity: 100 }, { ticker: 'REAL', quantity: 1 }], today)
+      expect(events).toHaveLength(summary.paymentsPerYear)
+      expect(events.every((event) => event.date >= today)).toBe(true)
+      const total = events.reduce((sum, event) => sum + event.amount, 0)
+      expect(total).toBeCloseTo(summary.annualDividend * 100, 0)
+    }
+  })
+
+  it('orders events by date, then ticker', () => {
+    const events = incomeCalendar(defaultPortfolio().positions, '2026-09-18')
+    const keys = events.map((event) => event.key.split('-').slice(1).join('-') + event.ticker)
+    expect(keys).toEqual([...keys].sort())
+  })
+})
+
+describe('previewTrade', () => {
+  const portfolio = defaultPortfolio()
+
+  it('shows the effect of a purchase without changing the total value', () => {
+    const result = previewTrade(portfolio, { ticker: 'arcl', side: 'buy', quantity: 10 })
+    if ('error' in result) throw new Error(result.error)
+    expect(result.after.totalValue).toBeCloseTo(result.before.totalValue, 1)
+    expect(result.after.positionWeight).toBeGreaterThan(result.before.positionWeight)
+    expect(result.after.cash).toBeCloseTo(portfolio.cash - result.cost, 2)
+  })
+
+  it('removes a position that is sold completely and adds a new one', () => {
+    const sold = previewTrade(portfolio, { ticker: 'ARCL', side: 'sell', quantity: 320 })
+    expect(sold).toMatchObject({ after: { positionWeight: 0 } })
+    expect(previewTrade(portfolio, { ticker: 'CNVX', side: 'buy', quantity: 1 })).toMatchObject({ before: { positionWeight: 0 } })
+  })
+
+  it.each([
+    [{ ticker: 'REAL', side: 'buy', quantity: 1 }, 'sample dataset'],
+    [{ ticker: 'ARCL', side: 'buy', quantity: 0 }, 'greater than 0'],
+    [{ ticker: 'ARCL', side: 'sell', quantity: 321 }, 'You hold 320'],
+    [{ ticker: 'CNVX', side: 'sell', quantity: 1 }, 'You hold 0'],
+    [{ ticker: 'ARCL', side: 'buy', quantity: 1e6 }, 'in cash'],
+  ] as const)('refuses %o', (trade, message) => {
+    expect(previewTrade(portfolio, trade)).toEqual({ error: expect.stringContaining(message) as string })
+  })
+})

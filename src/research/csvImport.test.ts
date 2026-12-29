@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyImport,
+  IMPORT_PRESETS,
+  mappingFits,
+  mappingFromPreset,
+  parseCsv,
+  parseDate,
+  parseNumber,
+  parseRatio,
+  parseType,
+  previewImport,
+} from './csvImport'
+import type { Portfolio } from './types'
+
+const account = (overrides: Partial<Portfolio> = {}): Portfolio => ({
+  id: 'a', name: 'Broker', cash: 1000, benchmark: 'x', positions: [], transactions: [], ...overrides,
+})
+
+function preview(csv: string, presetId = 'generic', portfolio = account()) {
+  const table = parseCsv(csv)
+  const preset = IMPORT_PRESETS.find((entry) => entry.id === presetId)!
+  return previewImport(table, mappingFromPreset(preset, table.headers), portfolio, 'imp')
+}
+
+describe('parseCsv', () => {
+  it('handles a BOM, CRLF, quotes, embedded newlines and blank lines', () => {
+    const table = parseCsv('\uFEFFDate,Note\r\n2024-01-01,"a ""b"", c\nd"\r\n\r\n2024-01-02,x\r\n')
+    expect(table.headers).toEqual(['Date', 'Note'])
+    expect(table.rows).toEqual([
+      { line: 2, cells: ['2024-01-01', 'a "b", c\nd'] },
+      { line: 5, cells: ['2024-01-02', 'x'] },
+    ])
+  })
+
+  it('detects semicolons and tabs, and tolerates empty input', () => {
+    expect(parseCsv('a;b\n1;2').headers).toEqual(['a', 'b'])
+    expect(parseCsv('a\tb\n1\t2').rows[0].cells).toEqual(['1', '2'])
+    expect(parseCsv('')).toEqual({ headers: [], rows: [] })
+  })
+})
+
+describe('value parsing', () => {
+  it('parses numbers strictly', () => {
+    expect(parseNumber('$1,234.50', '.')).toBe(1234.5)
+    expect(parseNumber('(12.5)', '.')).toBe(-12.5)
+    expect(parseNumber('1.234,5', ',')).toBe(1234.5)
+    expect(parseNumber('.5', '.')).toBe(0.5)
+    for (const bad of ['1,5', '12,34', 'abc', '', '-', '1.2.3']) expect(parseNumber(bad, '.')).toBeNull()
+  })
+
+  it('parses dates only in the chosen format', () => {
+    expect(parseDate('2024-01-05T10:00:00Z', 'ymd')).toBe('2024-01-05')
+    expect(parseDate('01/05/2024 as of 01/03/2024', 'mdy')).toBe('2024-01-05')
+    expect(parseDate('5.1.2024', 'dmy')).toBe('2024-01-05')
+    expect(parseDate('13/01/2024', 'mdy')).toBeNull()
+    expect(parseDate('01/05/2024', 'ymd')).toBeNull()
+    expect(parseDate('2024-01-05', 'dmy')).toBeNull()
+  })
+
+  it('parses ratios and types', () => {
+    expect(parseRatio('4:1', '.')).toBe(4)
+    expect(parseRatio('3/2', '.')).toBe(1.5)
+    expect(parseRatio('2 for 1', '.')).toBe(2)
+    expect(parseRatio('0.1', '.')).toBe(0.1)
+    for (const bad of ['', '1:2:3', '4:0']) expect(parseRatio(bad, '.')).toBeNull()
+    expect(parseType('STOCK SPLIT')).toBe('split')
+    expect(parseType('Qualified Dividend')).toBe('dividend')
+    expect(parseType('journal')).toBeNull()
+  })
+})
+
+describe('previewImport', () => {
+  const csv = [
+    'Date,Type,Ticker,Quantity,Price,Fee,Currency,FX Rate,Ratio,New ticker,Amount',
+    '2024-01-02,Buy,ACME,10,100,1,USD,,,,',
+    '2024-01-02,Buy,ACME,10,100,1,USD,,,,',
+    '2024-02-01,Split,ACME,,,,,,2:1,,',
+    '2024-03-01,Dividend,ACME,,,1.5,USD,,,,10',
+    '2024-03-02,Symbol change,ACME,,,,,,,NEWCO,',
+    '2024-03-03,Deposit,,500,,,,,,,',
+    '2024-03-04,Withdrawal,,2,50,,,,,,',
+    '2024-03-05,Buy,EURO,1,10,,eur,1.1,,,',
+  ].join('\n')
+
+  it('reads every supported type and applies it with cash', () => {
+    const result = preview(csv)
+    expect(result.rows.map((row) => row.status)).toEqual(Array(8).fill('new'))
+    expect(result.warnings).toEqual([])
+    const applied = applyImport(account(), result.added, true)
+    expect(applied.positions).toEqual([{ ticker: 'NEWCO', quantity: 40 }, { ticker: 'EURO', quantity: 1 }])
+    // 1000 - 2 * 1001 + 8.5 + 500 - 100 - 11
+    expect(applied.cash).toBe(-604.5)
+    expect(applyImport(account(), result.added, false).cash).toBe(1000)
+  })
+
+  it('skips rows already recorded, counting identical fills separately', () => {
+    const imported = applyImport(account(), preview(csv).added, false)
+    expect(preview(csv, 'generic', imported)).toMatchObject({ added: [], duplicates: 8, errors: 0 })
+    const once = { ...imported, transactions: imported.transactions.slice(0, 1) }
+    expect(preview(csv, 'generic', once)).toMatchObject({ duplicates: 1 })
+  })
+
+  it.each([
+    ['2024-01-02,Journal,ACME,1,1', 'Unrecognised type'],
+    ['02/01/2024,Buy,ACME,1,1', 'not a valid date'],
+    ['2024-01-02,Buy,ACME,one,1', 'not a valid number for quantity'],
+    ['2024-01-02,Buy,ACME,1,', 'price is missing'],
+    ['2024-01-02,Dividend,ACME,1,', 'dividend amount is missing'],
+    ['2024-01-02,Split,ACME,1,1', 'ratio'],
+    ['2024-01-02,Buy,?,1,1', 'valid ticker'],
+    ['2024-01-02,Buy', 'price is missing'],
+  ])('reports the line and reason for %s', (row, message) => {
+    const result = preview(`Date,Type,Ticker,Quantity,Price\n${row}`)
+    expect(result.errors).toBe(1)
+    expect(result.rows[0]).toMatchObject({ line: 2, status: 'error', transaction: null })
+    expect(result.rows[0].message).toContain(message)
+  })
+
+  it('warns about sample tickers, missing rates and holdings without history', () => {
+    const { warnings } = preview(
+      'Date,Type,Ticker,Quantity,Price,Currency\n2024-01-02,Buy,ARCL,1,1,EUR',
+      'generic',
+      account({ positions: [{ ticker: 'ARCL', quantity: 3 }] }),
+    )
+    expect(warnings).toHaveLength(3)
+    const applied = applyImport(account(), preview('Date,Type,Ticker,Quantity,Price,Currency\n2024-01-02,Buy,ACME,1,1,EUR').added, true)
+    expect(applied.cash).toBe(1000)
+  })
+})
+
+describe('presets', () => {
+  it.each([
+    ['ghostfolio', 'Date,Code,DataSource,Currency,Price,Quantity,Action,Fee,Note\n2024-01-02,ACME,YAHOO,USD,100,10,buy,1,'],
+    ['wealthfolio', 'date,symbol,quantity,activityType,unitPrice,currency,fee,amount\n2024-01-02T00:00:00Z,ACME,10,BUY,100,USD,1,'],
+    ['us-broker', 'Date,Action,Symbol,Description,Quantity,Price,Fees & Comm,Amount\n01/02/2024,Buy,ACME,Acme Inc,10,$100.00,$1.00,"-$1,001.00"'],
+  ])('maps the %s layout', (id, csv) => {
+    expect(preview(csv, id).added).toEqual([
+      expect.objectContaining({ date: '2024-01-02', type: 'buy', ticker: 'ACME', quantity: 10, price: 100, fee: 1 }),
+    ])
+  })
+
+  it('reuses a remembered mapping only when its columns are present', () => {
+    const mapping = mappingFromPreset(IMPORT_PRESETS[0], ['Date', 'Symbol'])
+    expect(mapping.columns).toEqual({ date: 'Date', ticker: 'Symbol' })
+    expect(mappingFits(mapping, ['Date', 'Symbol', 'X'])).toBe(true)
+    expect(mappingFits(mapping, ['Date'])).toBe(false)
+    expect(mappingFits(undefined, [])).toBe(false)
+  })
+})

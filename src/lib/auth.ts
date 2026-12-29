@@ -217,4 +217,5 @@ export function loadUser(): User | null {
 export function signOut(): void {
   remove(STORAGE_KEYS.user)
   remove(STORAGE_KEYS.watches)
+  remove(STORAGE_KEYS.alertState)
 }

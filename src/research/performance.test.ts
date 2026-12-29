@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest'
+import { recordTransactions } from './ledger'
+import { closeOn, measurePerformance, xirr } from './performance'
+import { computeNetWorth, convert, DEFAULT_NET_WORTH } from './netWorth'
+import { defaultPortfolio } from './store'
+import { AS_OF, getCompany } from './universe'
+import type { NetWorthSettings } from './netWorth'
+import type { Portfolio, Transaction } from './types'
+
+const account = (overrides: Partial<Portfolio> = {}): Portfolio => ({
+  id: 'a', name: 'Broker', cash: 100, benchmark: 'x', positions: [], transactions: [], ...overrides,
+})
+let counter = 0
+const tx = (overrides: Partial<Transaction>): Transaction => {
+  counter += 1
+  return { id: `t${counter}`, date: '2025-01-01', ticker: 'ACME', type: 'buy', quantity: 10, price: 100, currency: 'USD', ...overrides }
+}
+const priced = (price: number) => ({ ACME: { price, currency: 'USD', asOf: '2026-01-01', source: 'You' } })
+const measure = (portfolio: Portfolio, end = '2026-01-01', settings = DEFAULT_NET_WORTH) =>
+  measurePerformance(portfolio, settings, end)
+
+describe('xirr', () => {
+  it('matches known annual rates', () => {
+    expect(xirr([{ date: '2025-01-01', amount: -100 }, { date: '2026-01-01', amount: 110 }])).toBeCloseTo(0.1, 6)
+    expect(xirr([{ date: '2025-01-01', amount: -100 }, { date: '2026-01-01', amount: 50 }])).toBeCloseTo(-0.5, 6)
+    expect(xirr([{ date: '2026-01-01', amount: 121 }, { date: '2024-01-02', amount: -100 }])).toBeCloseTo(0.1, 3)
+  })
+
+  it('has no answer without money both ways or within range', () => {
+    expect(xirr([{ date: '2025-01-01', amount: 1 }])).toBeNull()
+    expect(xirr([{ date: '2025-01-01', amount: -1 }])).toBeNull()
+    expect(xirr([{ date: '2025-01-01', amount: -1 }, { date: '2025-01-01', amount: 5 }])).toBeNull()
+  })
+})
+
+describe('measurePerformance', () => {
+  it('measures a real holding without inventing a daily price history', () => {
+    const portfolio = { ...recordTransactions(account(), [tx({}), tx({ type: 'dividend', date: '2025-07-02', quantity: 1, price: 20 })]), prices: priced(110) }
+    const result = measure(portfolio)
+    expect(result).toMatchObject({ startValue: 0, endValue: 1100, invested: 1000, withdrawn: 20, gain: 120, timeWeighted: null })
+    // Average capital: 1000 - 20 * 183 / 365 = 989.97; 120 / 989.97 = 12.12%.
+    expect(result.modifiedDietz).toBe(12.12)
+    expect(result.moneyWeighted).toBeGreaterThan(12)
+    expect(result.reasons.join(' ')).toContain('daily prices')
+  })
+
+  it('chains time-weighted returns so a badly timed purchase does not distort them', () => {
+    const [first, second] = ['2025-06-02', '2026-03-02']
+    const p0 = closeOn('ARCL', first)!
+    const p1 = closeOn('ARCL', second)!
+    const last = closeOn('ARCL', AS_OF)!
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: first, price: p0, quantity: 1 }),
+      tx({ ticker: 'ARCL', date: second, price: p1, quantity: 100 }),
+    ])
+    expect(measure(portfolio, AS_OF).timeWeighted).toBeCloseTo((last / p0 - 1) * 100, 1)
+  })
+
+  it('handles full exits and re-entries', () => {
+    const at = (date: string) => closeOn('ARCL', date)!
+    const dates = ['2025-06-02', '2025-09-01', '2026-03-02']
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: dates[0], price: at(dates[0]) }),
+      tx({ ticker: 'ARCL', date: dates[1], price: at(dates[1]), type: 'sell' }),
+      tx({ ticker: 'ARCL', date: dates[2], price: at(dates[2]) }),
+    ])
+    const expected = (at(dates[1]) / at(dates[0])) * (at(AS_OF) / at(dates[2])) - 1
+    expect(measure(portfolio, AS_OF).timeWeighted).toBeCloseTo(expected * 100, 1)
+    const sold = recordTransactions(account(), portfolio.transactions.slice(0, 2))
+    expect(measure(sold, dates[1]).timeWeighted).toBeCloseTo((at(dates[1]) / at(dates[0]) - 1) * 100, 1)
+    const late = recordTransactions(sold, [tx({ ticker: 'ARCL', date: dates[2], type: 'dividend', quantity: 1, price: 1 })])
+    expect(measure(late, AS_OF).timeWeighted).toBeCloseTo((at(dates[1]) / at(dates[0]) - 1) * 100, 1)
+  })
+
+  it('values opening holdings at the first known close', () => {
+    const result = measure(account({ positions: [{ ticker: 'ARCL', quantity: 2 }] }), AS_OF)
+    const prices = getCompany('ARCL')!.prices
+    expect(result.start).toBe(prices[0].date)
+    expect(result.startValue).toBeCloseTo(prices[0].close * 2, 1)
+    expect(result.timeWeighted).toBeCloseTo((prices[prices.length - 1].close / prices[0].close - 1) * 100, 1)
+  })
+
+  it.each<[string, Portfolio, string]>([
+    ['nothing recorded', account(), 'No transactions'],
+    ['no price', recordTransactions(account(), [tx({})]), 'no current price'],
+    ['no rate', { ...recordTransactions(account(), [tx({ currency: 'EUR' })]), prices: priced(1) }, 'no exchange rate'],
+    ['unknown opening', { ...recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 1 }] }), [tx({})]), prices: priced(1) }, 'starting value is not known'],
+    ['edited position', { ...recordTransactions(account(), [tx({})]), positions: [{ ticker: 'ACME', quantity: 3 }], prices: priced(1) }, 'do not match'],
+    ['foreign rate missing', defaultPortfolio(), 'no current price'],
+  ])('explains missing results: %s', (_name, portfolio, reason) => {
+    const result = measure(portfolio)
+    expect(result.gain).toBeNull()
+    expect(result.reasons.join(' ')).toContain(reason)
+  })
+
+  it('withholds time-weighted return after splits and before the sample history', () => {
+    const split = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: '2025-06-02' }),
+      tx({ ticker: 'ARCL', date: '2025-07-01', type: 'split', ratio: 2 }),
+    ])
+    expect(measure(split, AS_OF).reasons.join(' ')).toContain('corporate action')
+    const old = recordTransactions(account(), [tx({ ticker: 'ARCL', date: '2020-01-01' }), tx({ ticker: '', date: '2020-01-02', type: 'deposit' })])
+    expect(measure(old, AS_OF).reasons.join(' ')).toContain('before the sample price history')
+  })
+
+  it('reports no rate of return for a holding bought on the valuation day', () => {
+    const today = { ...recordTransactions(account(), [tx({ date: '2026-01-01' })]), prices: priced(100) }
+    expect(measure(today)).toMatchObject({ gain: 0, modifiedDietz: null })
+    const gifted = { ...recordTransactions(account(), [tx({ price: 0 })]), prices: priced(100) }
+    expect(measure(gifted)).toMatchObject({ gain: 1000, moneyWeighted: null, modifiedDietz: null })
+  })
+})
+
+describe('computeNetWorth', () => {
+  const settings: NetWorthSettings = {
+    currency: 'USD',
+    rates: { EUR: 1.1 },
+    items: [
+      { id: 'h', name: 'House', kind: 'asset', value: 1000, currency: 'EUR' },
+      { id: 'm', name: 'Mortgage', kind: 'liability', value: 600, currency: 'USD' },
+    ],
+  }
+
+  it('adds accounts, other assets and liabilities in one currency', () => {
+    const eur = account({ id: 'b', currency: 'EUR', positions: [{ ticker: 'ACME', quantity: 2 }], prices: priced(50) })
+    const result = computeNetWorth([eur], settings)
+    expect(result).toMatchObject({ assets: 1310, liabilities: 600, total: 710, missing: [] })
+    expect(result.lines.find((line) => line.key === 'm')?.converted).toBe(-600)
+  })
+
+  it('lists what is missing instead of assuming it', () => {
+    const result = computeNetWorth([account({ currency: 'GBP', positions: [{ ticker: 'ACME', quantity: 2 }] })], settings)
+    expect(result.missing).toEqual(['No price for ACME', 'No GBP to USD exchange rate'])
+    expect(result.total).toBe(500)
+    expect(computeNetWorth([account({ positions: [{ ticker: 'ARCL', quantity: 1 }] })], DEFAULT_NET_WORTH).total).toBeGreaterThan(100)
+  })
+
+  it('converts through the reporting currency', () => {
+    expect(convert(settings, 5, 'GBP', 'GBP')).toBe(5)
+    expect(convert(settings, 11, 'USD', 'EUR')).toBeCloseTo(10)
+    expect(convert(settings, 1, 'GBP', 'USD')).toBeNull()
+    expect(convert(settings, 1, 'USD', 'GBP')).toBeNull()
+  })
+})

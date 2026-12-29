@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { alertKey, buildAlertPayload, deliverAlerts, resolveNotifier } from './notifications'
+import { alertKey, buildAlertPayload, deliverAlerts, resolveNotifier, watchAlertKeys } from './notifications'
 import type { TriggeredAlert } from './types'
 
 const alert: TriggeredAlert = {
@@ -92,5 +92,24 @@ describe('deliverAlerts', () => {
 
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
     expect((await deliverAlerts([alert], new Set(), env))[0]).toMatchObject({ status: 'failed' })
+  })
+})
+
+describe('price targets', () => {
+  it('has its own key and carries the target in the payload', () => {
+    const target = { price: 99, currency: 'USD' }
+    const crossing: TriggeredAlert = { ...alert, threshold: 100, target }
+    expect(alertKey(crossing)).toBe('MSFT:target-dip:100')
+    expect(buildAlertPayload(crossing, 'now')).toMatchObject({ threshold: 100, target })
+    expect(buildAlertPayload(alert, 'now')).not.toHaveProperty('target')
+  })
+
+  it('lists every key a watch can trigger', () => {
+    const watch = {
+      id: '1', symbol: 'MSFT', dipPercent: 5, risePercent: 6, email: '', phone: '', channels: [], targetBelow: 90, targetAbove: 110,
+    }
+    expect(watchAlertKeys(watch)).toEqual([
+      'MSFT:dip:5', 'MSFT:rise:6', 'MSFT:target-dip:90', 'MSFT:target-rise:110',
+    ])
   })
 })

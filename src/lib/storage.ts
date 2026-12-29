@@ -28,5 +28,6 @@ export function remove(key: string): void {
 export const STORAGE_KEYS = {
   user: 'pw.user',
   watches: 'pw.watches',
+  alertState: 'pw.alertState',
   theme: 'pw.theme',
 } as const

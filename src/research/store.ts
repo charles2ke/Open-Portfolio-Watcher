@@ -1,5 +1,8 @@
 import { readJSON, writeJSON } from '../lib/storage'
 import type { InvestorProfile, Portfolio, ResearchReport, ResearchWatchlist } from './types'
+import { DEFAULT_NET_WORTH } from './netWorth'
+import type { ImportMapping } from './csvImport'
+import type { NetWorthSettings } from './netWorth'
 import type { AlertRule } from './researchAlerts'
 import type { SavedScreen } from './screener'
 
@@ -12,6 +15,8 @@ export const RESEARCH_KEYS = {
   screens: 'pw.research.screens',
   rules: 'pw.research.alertRules',
   profile: 'pw.research.profile',
+  importMappings: 'pw.research.importMappings',
+  netWorth: 'pw.research.netWorth',
 } as const
 
 export const DEFAULT_PROFILE: InvestorProfile = {
@@ -104,4 +109,21 @@ export function loadProfile(): InvestorProfile {
 
 export function saveProfile(profile: InvestorProfile): void {
   writeJSON(RESEARCH_KEYS.profile, profile)
+}
+
+/** Column mappings remembered per account id. */
+export function loadImportMappings(): Record<string, ImportMapping> {
+  return readJSON<Record<string, ImportMapping>>(RESEARCH_KEYS.importMappings, {})
+}
+
+export function saveImportMapping(accountId: string, mapping: ImportMapping): void {
+  writeJSON(RESEARCH_KEYS.importMappings, { ...loadImportMappings(), [accountId]: mapping })
+}
+
+export function loadNetWorth(): NetWorthSettings {
+  return readJSON<NetWorthSettings>(RESEARCH_KEYS.netWorth, DEFAULT_NET_WORTH)
+}
+
+export function saveNetWorth(settings: NetWorthSettings): void {
+  writeJSON(RESEARCH_KEYS.netWorth, settings)
 }
