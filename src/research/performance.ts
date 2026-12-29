@@ -49,14 +49,30 @@ function days(from: string, to: string): number {
   return (Date.parse(to) - Date.parse(from)) / DAY
 }
 
-/** Annualised internal rate of return as a decimal, or `null` without a solution. */
+function groupCashFlows(flows: CashFlow[]): CashFlow[] {
+  const amounts = new Map<string, number>()
+  for (const flow of flows) amounts.set(flow.date, (amounts.get(flow.date) ?? 0) + flow.amount)
+  return [...amounts.entries()]
+    .map(([date, amount]) => ({ date, amount }))
+    .filter(({ amount }) => amount !== 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+function signChanges(flows: CashFlow[]): number {
+  return flows.slice(1).reduce(
+    (count, flow, index) => count + (Math.sign(flow.amount) !== Math.sign(flows[index].amount) ? 1 : 0),
+    0,
+  )
+}
+
+/** Annualised IRR as a decimal, or `null` if no unique solution can be established. */
 export function xirr(flows: CashFlow[]): number | null {
-  if (!flows.some((flow) => flow.amount > 0) || !flows.some((flow) => flow.amount < 0)) return null
-  const distinctDates = new Set(flows.filter((flow) => flow.amount !== 0).map((flow) => flow.date))
-  if (distinctDates.size < 2) return null
-  const start = flows.reduce((first, flow) => (flow.date < first ? flow.date : first), flows[0].date)
+  if (flows.some((flow) => !Number.isFinite(flow.amount) || !Number.isFinite(Date.parse(flow.date)))) return null
+  const grouped = groupCashFlows(flows)
+  if (grouped.some((flow) => !Number.isFinite(flow.amount)) || signChanges(grouped) !== 1) return null
+  const start = grouped[0].date
   const value = (rate: number) =>
-    flows.reduce((sum, flow) => sum + flow.amount / (1 + rate) ** (days(start, flow.date) / 365), 0)
+    grouped.reduce((sum, flow) => sum + flow.amount / (1 + rate) ** (days(start, flow.date) / 365), 0)
   const grid = [-0.9999, -0.9, -0.5, 0, 0.5, 1, 5, 20, 100, 1000]
   const index = grid.findIndex((rate, at) => at > 0 && value(grid[at - 1]) * value(rate) <= 0)
   if (index < 0) return null
@@ -251,8 +267,14 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
 
   result.gain = roundTo(rawEnd + withdrawn - invested - startValue)
   const all = startValue > 0 ? [{ date: start, amount: -startValue }, ...flows] : flows
-  const rate = xirr([...all, { date: end, amount: rawEnd }])
+  const irrFlows = [...all, { date: end, amount: rawEnd }]
+  const rate = xirr(irrFlows)
   result.moneyWeighted = rate === null ? null : roundTo(rate * 100)
+  if (rate === null) {
+    reasons.push(signChanges(groupCashFlows(irrFlows)) > 1
+      ? 'Money-weighted return is not available because cash flows change direction more than once, so a unique IRR cannot be established.'
+      : 'Money-weighted return is not available because an IRR could not be determined within the supported range.')
+  }
   const period = days(start, end)
   const average = all.reduce((sum, flow) => sum - flow.amount * (days(flow.date, end) / period), 0)
   if (period > 0 && average > 0) result.modifiedDietz = roundTo((result.gain / average) * 100)

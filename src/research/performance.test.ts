@@ -25,7 +25,40 @@ describe('xirr', () => {
     expect(xirr([{ date: '2026-01-01', amount: 121 }, { date: '2024-01-02', amount: -100 }])).toBeCloseTo(0.1, 3)
   })
 
+  it('has no answer when multiple roots are possible', () => {
+    expect(xirr([
+      { date: '2021-01-01', amount: -100 },
+      { date: '2022-01-01', amount: 500 },
+      { date: '2023-01-01', amount: -500 },
+      { date: '2024-01-01', amount: 100 },
+    ])).toBeNull()
+    expect(xirr([
+      { date: '2025-01-01', amount: -100 },
+      { date: '2026-01-01', amount: 230 },
+      { date: '2027-01-01', amount: -132 },
+    ])).toBeNull()
+    expect(xirr([
+      { date: '2025-01-01', amount: -100 },
+      { date: '2026-01-01', amount: 360 },
+      { date: '2027-01-01', amount: -431 },
+      { date: '2028-01-01', amount: 171.6 },
+    ])).toBeNull()
+  })
+
+  it('nets same-day flows before determining whether the rate is unique', () => {
+    expect(xirr([
+      { date: '2026-01-01', amount: 230 },
+      { date: '2025-01-01', amount: -100 },
+      { date: '2025-06-01', amount: 50 },
+      { date: '2025-06-01', amount: -50 },
+      { date: '2026-01-01', amount: -120 },
+    ])).toBeCloseTo(0.1, 6)
+  })
+
   it('has no answer without money both ways or within range', () => {
+    expect(xirr([{ date: 'invalid', amount: -1 }, { date: '2026-01-01', amount: 2 }])).toBeNull()
+    expect(xirr([{ date: '2025-01-01', amount: -Infinity }, { date: '2026-01-01', amount: 2 }])).toBeNull()
+    expect(xirr([{ date: '2025-01-01', amount: -1 }, { date: '2026-01-01', amount: 2000 }])).toBeNull()
     expect(xirr([{ date: '2025-01-01', amount: 1 }])).toBeNull()
     expect(xirr([{ date: '2025-01-01', amount: -1 }])).toBeNull()
     expect(xirr([{ date: '2025-01-01', amount: -1 }, { date: '2025-01-01', amount: 5 }])).toBeNull()
@@ -74,6 +107,20 @@ describe('valuationDate', () => {
 })
 
 describe('measurePerformance', () => {
+  it('explains why an indeterminate money-weighted return is withheld', () => {
+    const portfolio = {
+      ...recordTransactions(account(), [
+        tx({ date: '2025-01-01', quantity: 1, price: 100 }),
+        tx({ date: '2026-01-01', type: 'sell', quantity: 1, price: 230 }),
+        tx({ date: '2027-01-01', quantity: 1, price: 132 }),
+      ]),
+      prices: { ACME: { price: 200, currency: 'USD', asOf: '2028-01-01', source: 'You' } },
+    }
+    const result = measure(portfolio, '2028-01-01')
+    expect(result.moneyWeighted).toBeNull()
+    expect(result.reasons.join(' ')).toContain('a unique IRR cannot be established')
+  })
+
   it('measures a real holding without inventing a daily price history', () => {
     const portfolio = { ...recordTransactions(account(), [tx({}), tx({ type: 'dividend', date: '2025-07-02', quantity: 1, price: 20 })]), prices: priced(110) }
     const result = measure(portfolio)

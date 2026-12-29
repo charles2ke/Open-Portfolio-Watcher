@@ -132,6 +132,38 @@ describe('DashboardView', () => {
     expect(screen.getByText(/cannot be valued/)).toHaveTextContent('UNPRICED')
   })
 
+  it('withholds the sample close for a surviving split-affected holding', () => {
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        cash: 0,
+        positions: [{ ticker: 'ARCL', quantity: 2 }],
+        transactions: [
+          { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy', quantity: 1, price: 100 },
+          { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+        ],
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText(/cannot be valued/)).toHaveTextContent('ARCL')
+  })
+
+  it('uses a manual quote observed after the split for an affected holding', () => {
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        cash: 0,
+        positions: [{ ticker: 'ARCL', quantity: 2 }],
+        transactions: [
+          { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy', quantity: 1, price: 100 },
+          { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+        ],
+        prices: { ARCL: { price: 42, currency: 'USD', asOf: '2025-07-02', source: 'Test' } },
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('84 USD')
+  })
+
   it('withholds the total when only part of the manual-price coverage is available', () => {
     renderDashboard({
       portfolio: {

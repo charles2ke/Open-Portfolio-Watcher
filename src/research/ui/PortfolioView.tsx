@@ -22,7 +22,8 @@ import {
 import { dividendPortfolio } from '../dividends'
 import { exposureMap } from '../macro'
 import { formatCurrency, formatNumber, formatPercent, localDate, NOT_AVAILABLE } from '../format'
-import { baseCurrency, recordTransactions, TRANSACTION_LABELS } from '../ledger'
+import { actionAffectedTickers, baseCurrency, recordTransactions, TRANSACTION_LABELS } from '../ledger'
+import { holdingValuationPrice } from '../netWorth'
 import { getCompany } from '../universe'
 import { DataTable, Disclaimer, MetricGrid, Panel } from './primitives'
 import { assetClassFor } from './assetClass'
@@ -55,19 +56,20 @@ export function PortfolioView({
   const [includeAlternatives, setIncludeAlternatives] = useState(false)
   const [status, setStatus] = useState('')
   const currency = baseCurrency(portfolio)
+  const actionAffected = useMemo(
+    () => actionAffectedTickers(portfolio),
+    [portfolio],
+  )
 
   const valuations = portfolio.positions.map((position) => {
     const company = getCompany(position.ticker)
     const manual = portfolio.prices?.[position.ticker]
-    const quote = manual ?? {
-      price: company?.prices[company.prices.length - 1]?.close,
-      currency: company?.security.currency,
-    }
-    const price = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
-      ? quote.price : null
-    const value = price !== null && quote.currency === currency && Number.isFinite(position.quantity)
+    const quote = holdingValuationPrice(portfolio, position.ticker, actionAffected)
+    const price = quote !== null && Number.isFinite(quote.price) && quote.price > 0 ? quote.price : null
+    const quoteCurrency = quote?.currency ?? company?.security.currency
+    const value = price !== null && quoteCurrency === currency && Number.isFinite(position.quantity)
       ? position.quantity * price : null
-    return { position, company, manual, price, value, quoteCurrency: quote.currency }
+    return { position, company, manual, price, value, quoteCurrency }
   })
   const supportedPositions = useMemo(
     () =>
@@ -76,13 +78,14 @@ export function PortfolioView({
         return (
           company !== undefined &&
           company.security.currency === currency &&
+          !actionAffected.has(position.ticker) &&
           portfolio.prices?.[position.ticker] === undefined &&
           Number.isFinite(position.quantity) &&
           Number.isFinite(company.prices[company.prices.length - 1]?.close) &&
           company.prices[company.prices.length - 1].close > 0
         )
       }),
-    [portfolio.positions, portfolio.prices, currency],
+    [portfolio.positions, portfolio.prices, currency, actionAffected],
   )
   const holdings = useMemo(
     () => buildHoldings(supportedPositions, portfolio.cash, currency),

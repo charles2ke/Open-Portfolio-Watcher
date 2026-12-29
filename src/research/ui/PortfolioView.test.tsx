@@ -84,6 +84,34 @@ describe('PortfolioView', () => {
     expect(screen.getByRole('row', { name: /VLGR/ })).toHaveTextContent(NOT_AVAILABLE)
   })
 
+  it('withholds sample closes for surviving lots affected by a split', () => {
+    renderView({
+      positions: [{ ticker: 'ARCL', quantity: 2 }],
+      transactions: [
+        { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy', quantity: 1, price: 100 },
+        { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+      ],
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    const positions = within(screen.getByRole('table', { name: 'Current positions' }))
+    expect(positions.getByRole('row', { name: /ARCL/ })).toHaveTextContent(NOT_AVAILABLE)
+  })
+
+  it('uses a manual quote observed after the split for an affected holding', () => {
+    renderView({
+      cash: 0,
+      positions: [{ ticker: 'ARCL', quantity: 2 }],
+      transactions: [
+        { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy', quantity: 1, price: 100 },
+        { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+      ],
+      prices: { ARCL: { price: 42, currency: 'USD', asOf: '2025-07-02', source: 'Test' } },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('84 USD')
+    expect(within(screen.getByRole('table', { name: 'Current positions' }))
+      .getByRole('row', { name: /ARCL/ })).toHaveTextContent('42.00')
+  })
+
   it('values saved account-currency prices while withholding unsupported risk and dividend metrics', async () => {
     const { onSaveReport } = renderView({
       currency: 'EUR',

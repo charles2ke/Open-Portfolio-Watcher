@@ -36,11 +36,12 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
   })
   const [rate, setRate] = useState({ currency: '', value: '' })
   const [reportIn, setReportIn] = useState(settings.currency)
-  const unpriced = portfolio.positions.map((position) => position.ticker).filter((entry) => !getCompany(entry))
-  const [price, setPrice] = useState({
-    ticker: unpriced[0],
+  const holdings = portfolio.positions.map((position) => position.ticker)
+  const firstHolding = holdings[0] ?? ''
+  const [enteredPrice, setPrice] = useState({
+    ticker: firstHolding,
     value: '',
-    currency: baseCurrency(portfolio),
+    currency: getCompany(firstHolding)?.security.currency ?? baseCurrency(portfolio),
     source: BY_HAND,
     /** The provider's observation date of a live quote; empty when it reports none. */
     quotedOn: '',
@@ -49,8 +50,14 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
   const priceRequest = useRef(0)
   const live = resolveQuoteSource(import.meta.env as Record<string, string | undefined>)
   const worth = computeNetWorth(portfolios, settings)
+  const ticker = holdings.includes(enteredPrice.ticker) ? enteredPrice.ticker : firstHolding
+  const price = ticker === enteredPrice.ticker ? enteredPrice : {
+    ticker, value: '', currency: getCompany(ticker)?.security.currency ?? baseCurrency(portfolio),
+    source: BY_HAND, quotedOn: '',
+  }
 
   useLayoutEffect(() => () => { priceRequest.current += 1 }, [portfolio.id])
+  useLayoutEffect(() => () => { priceRequest.current += 1 }, [ticker])
 
   /** Shows the message, or clears it and applies the change. */
   function attempt(valid: boolean, message: string, change: () => void) {
@@ -114,14 +121,14 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
     const currency = code(price.currency)
     const value = Number(price.value)
     attempt(
-      value > 0 && isCurrency(currency),
-      'Enter a price greater than 0 and a three-letter currency code.',
+      ticker !== '' && value > 0 && isCurrency(currency),
+      'Select a holding and enter a price greater than 0 and a three-letter currency code.',
       () => {
         onChangePortfolio({
           ...portfolio,
           prices: {
             ...portfolio.prices,
-            [price.ticker]: {
+            [ticker]: {
               price: value,
               currency,
               asOf: price.source === BY_HAND ? today : price.quotedOn,
@@ -136,9 +143,9 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
 
   async function loadLivePrice(provider: string) {
     const request = ++priceRequest.current
-    const quote = await fetchLiveQuote(price.ticker)
+    const quote = await fetchLiveQuote(ticker)
     if (request !== priceRequest.current) return
-    if (!quote) setError(`No live price for ${price.ticker} is available.`)
+    if (!quote) setError(`No live price for ${ticker} is available.`)
     else if (quote.currencyAssumed) {
       setError(
         `${provider} does not say which currency this price is in. Enter it, and check the unit: London shares, for example, are often quoted in pence.`,
@@ -147,7 +154,7 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
     if (quote) {
       setPrice({
         quotedOn: quote.asOf ?? '',
-        ticker: price.ticker,
+        ticker,
         value: String(quote.price),
         currency: quote.currencyAssumed ? '' : quote.currency,
         source: `Live quote (${provider})`,
@@ -260,17 +267,20 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
         </div>
       </Panel>
 
-      {unpriced.length === 0 ? null : (
-        <Panel title="Prices for real securities" subtitle={`${portfolio.name} holds securities outside the sample data`}>
+      {holdings.length === 0 ? null : (
+        <Panel title="Holding prices" subtitle={`Enter current prices for ${portfolio.name}; these override sample prices`}>
           <div className="filters__row">
             <SelectField
               label="Holding"
-              value={price.ticker}
+              value={ticker}
               onChange={(ticker) => {
                 priceRequest.current += 1
-                setPrice({ ...price, ticker, value: '', source: BY_HAND })
+                setPrice({
+                  ...price, ticker, value: '', source: BY_HAND,
+                  currency: getCompany(ticker)?.security.currency ?? baseCurrency(portfolio),
+                })
               }}
-              options={unpriced.map((entry) => ({ value: entry, label: entry }))}
+              options={holdings.map((entry) => ({ value: entry, label: entry }))}
             />
             <InputField
               label="Current price"
@@ -289,7 +299,7 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
                 setPrice({ ...price, currency })
               }}
             />
-            {live === null ? null : (
+            {live === null || getCompany(ticker) !== undefined ? null : (
               <button type="button" className="btn btn--ghost btn--sm" onClick={() => void loadLivePrice(live.provider)}>
                 Get live price
               </button>

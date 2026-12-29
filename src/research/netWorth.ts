@@ -1,5 +1,5 @@
 import { roundTo } from '../lib/numbers'
-import { baseCurrency, DEFAULT_CURRENCY } from './ledger'
+import { actionAffectedTickers, baseCurrency, DEFAULT_CURRENCY, isCorporateAction, isIsoDate } from './ledger'
 import { DATA_PROVIDER, getCompany } from './universe'
 import type { ManualPrice, Portfolio } from './types'
 
@@ -57,6 +57,29 @@ export function holdingPrice(portfolio: Portfolio, ticker: string): ManualPrice 
   return { price: last.close, currency: company.security.currency, asOf: last.date, source: DATA_PROVIDER }
 }
 
+/** Uses dated, post-action manual prices; sample fallback is withheld for affected surviving lots. */
+export function holdingValuationPrice(
+  portfolio: Portfolio,
+  ticker: string,
+  actionAffected: ReadonlySet<string>,
+): ManualPrice | null {
+  const manual = portfolio.prices?.[ticker]
+  if (manual) {
+    if (!actionAffected.has(ticker)) return manual
+    const actionDate = portfolio.transactions.reduce<string | null>((latest, transaction) =>
+      isCorporateAction(transaction.type) &&
+      (transaction.ticker === ticker || transaction.newTicker === ticker) &&
+      (latest === null || transaction.date > latest)
+        ? transaction.date
+        : latest, null)
+    return actionDate !== null && isIsoDate(actionDate) &&
+      isIsoDate(manual.asOf) && manual.asOf >= actionDate
+      ? manual
+      : null
+  }
+  return actionAffected.has(ticker) ? null : holdingPrice(portfolio, ticker)
+}
+
 export function rateTo(settings: NetWorthSettings, currency: string): number | null {
   return currency === settings.currency ? 1 : (settings.rates[currency] ?? null)
 }
@@ -87,29 +110,32 @@ export function computeNetWorth(portfolios: Portfolio[], settings: NetWorthSetti
     }
   }
   const lines = [
-    ...portfolios.flatMap((portfolio) => [
-      ...portfolio.positions.map(({ ticker, quantity }) => {
-        const price = holdingPrice(portfolio, ticker)
-        return line({
-          key: `${portfolio.id}-${ticker}`,
+    ...portfolios.flatMap((portfolio) => {
+      const affected = actionAffectedTickers(portfolio)
+      return [
+        ...portfolio.positions.map(({ ticker, quantity }) => {
+          const price = holdingValuationPrice(portfolio, ticker, affected)
+          return line({
+            key: `${portfolio.id}-${ticker}`,
+            account: portfolio.name,
+            name: ticker,
+            kind: 'holding',
+            currency: price?.currency ?? baseCurrency(portfolio),
+            value: price === null ? null : roundTo(price.price * quantity),
+            source: price === null ? 'Not available' : `${price.source}, ${price.asOf || 'date unknown'}`,
+          })
+        }),
+        line({
+          key: `${portfolio.id}-cash`,
           account: portfolio.name,
-          name: ticker,
-          kind: 'holding',
-          currency: price?.currency ?? baseCurrency(portfolio),
-          value: price === null ? null : roundTo(price.price * quantity),
-          source: price === null ? 'Not available' : `${price.source}, ${price.asOf || 'date unknown'}`,
-        })
-      }),
-      line({
-        key: `${portfolio.id}-cash`,
-        account: portfolio.name,
-        name: 'Cash',
-        kind: portfolio.cash < 0 ? 'liability' : 'cash',
-        currency: baseCurrency(portfolio),
-        value: Math.abs(portfolio.cash),
-        source: 'Entered by you',
-      }),
-    ]),
+          name: 'Cash',
+          kind: portfolio.cash < 0 ? 'liability' : 'cash',
+          currency: baseCurrency(portfolio),
+          value: Math.abs(portfolio.cash),
+          source: 'Entered by you',
+        }),
+      ]
+    }),
     ...settings.items.map((item) =>
       line({
         key: item.id,

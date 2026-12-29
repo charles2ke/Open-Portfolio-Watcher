@@ -84,6 +84,19 @@ describe('previewTrade', () => {
       .toEqual({ error: expect.stringContaining('OTHR') as string })
   })
 
+  it('rejects previews when a surviving action-affected holding has only a sample price', () => {
+    const affected = {
+      ...portfolio,
+      positions: [{ ticker: 'ARCL', quantity: 2 }],
+      transactions: [
+        { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy' as const, quantity: 1, price: 100 },
+        { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split' as const, quantity: 0, price: 0, ratio: 2 },
+      ],
+    }
+    expect(previewTrade(affected, { ticker: 'CNVX', side: 'buy', quantity: 1 }))
+      .toEqual({ error: expect.stringContaining('ARCL') as string })
+  })
+
   it.each([
     [{ ticker: 'REAL', side: 'buy', quantity: 1 }, 'sample dataset'],
     [{ ticker: 'ARCL', side: 'buy', quantity: 0 }, 'greater than 0'],

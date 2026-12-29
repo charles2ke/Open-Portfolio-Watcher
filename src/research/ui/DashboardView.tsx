@@ -4,7 +4,8 @@ import { upcomingEarnings } from '../earnings'
 import { MACRO_CALENDAR, MACRO_SERIES, changeOver, latestValue, yieldCurveSpread } from '../macro'
 import { buildHoldings, riskMetrics } from '../risk'
 import { formatCurrency, formatNumber, formatPercent, NOT_AVAILABLE } from '../format'
-import { baseCurrency } from '../ledger'
+import { actionAffectedTickers, baseCurrency } from '../ledger'
+import { holdingValuationPrice } from '../netWorth'
 import { roundTo } from '../../lib/numbers'
 import type { Portfolio, ResearchAlert, ResearchReport, ResearchWatchlist } from '../types'
 import type { SavedScreen } from '../screener'
@@ -30,14 +31,10 @@ export function DashboardView({
   onNavigate,
 }: Props) {
   const currency = baseCurrency(portfolio)
+  const actionAffected = actionAffectedTickers(portfolio)
   const valuations = portfolio.positions.map((position) => {
-    const manual = portfolio.prices?.[position.ticker]
-    const company = getCompany(position.ticker)
-    const price = manual ?? {
-      price: company?.prices[company.prices.length - 1]?.close,
-      currency: company?.security.currency,
-    }
-    const value = typeof price.price === 'number' && Number.isFinite(price.price) &&
+    const price = holdingValuationPrice(portfolio, position.ticker, actionAffected)
+    const value = price !== null && Number.isFinite(price.price) &&
       price.price > 0 && price.currency === currency && Number.isFinite(position.quantity)
       ? position.quantity * price.price
       : null
@@ -47,6 +44,7 @@ export function DashboardView({
     const company = getCompany(position.ticker)
     return company !== undefined &&
       company.security.currency === currency &&
+      !actionAffected.has(position.ticker) &&
       portfolio.prices?.[position.ticker] === undefined
   })
   const omitted = [...new Set(valuations

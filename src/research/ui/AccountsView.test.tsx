@@ -332,10 +332,62 @@ describe('Net worth', () => {
     expect(loadNetWorth()).toMatchObject({ currency: 'GBP', rates: {} })
   })
 
-  it('has no price form without real securities', async () => {
+  it('has no price form without holdings', async () => {
     show()
     await openTab('Net worth')
-    expect(screen.queryByText('Prices for real securities')).toBeNull()
+    expect(screen.queryByText('Holding prices')).toBeNull()
+  })
+
+  it('lets sample holdings receive and refresh a manual price', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const sample: Portfolio = {
+      ...empty,
+      positions: [{ ticker: 'ARCL', quantity: 20 }],
+      transactions: [
+        { id: 'buy', date: '2025-01-02', ticker: 'ARCL', type: 'buy', quantity: 10, price: 100 },
+        { id: 'split', date: '2025-06-02', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+      ],
+      prices: { ARCL: { price: 51, currency: 'USD', asOf: '2025-06-03', source: 'Entered by you' } },
+    }
+    const onChangePortfolio = vi.fn()
+    const props = {
+      portfolio: sample, portfolios: [sample], settings: DEFAULT_NET_WORTH,
+      today: '2026-01-01', onChangeSettings: () => true, onChangePortfolio,
+    }
+    const { rerender } = render(<NetWorthPanel {...props} />)
+    expect(screen.getByLabelText('Holding')).toHaveValue('ARCL')
+    expect(screen.queryByRole('button', { name: 'Get live price' })).toBeNull()
+    fill('Current price', '55')
+    await click('Save price')
+    const updated = onChangePortfolio.mock.calls[0][0] as Portfolio
+    expect(updated.prices?.ARCL).toEqual({ price: 55, currency: 'USD', asOf: '2026-01-01', source: 'Entered by you' })
+    rerender(<NetWorthPanel {...props} portfolio={updated} portfolios={[updated]} today="2026-01-02" />)
+    fill('Current price', '56')
+    await click('Save price')
+    expect((onChangePortfolio.mock.calls[1][0] as Portfolio).prices?.ARCL).toMatchObject({
+      price: 56, asOf: '2026-01-02',
+    })
+  })
+
+  it('clears a pending entry when the selected holding disappears', () => {
+    const props = {
+      portfolio: held, portfolios: [held], settings: DEFAULT_NET_WORTH,
+      today: '2026-01-01', onChangeSettings: () => true, onChangePortfolio: vi.fn(),
+    }
+    const { rerender } = render(<NetWorthPanel {...props} />)
+    fill('Current price', '100')
+    const changed = { ...held, positions: [{ ticker: 'VLGR', quantity: 1 }] }
+    rerender(<NetWorthPanel {...props} portfolio={changed} portfolios={[changed]} />)
+    expect(screen.getByLabelText('Holding')).toHaveValue('VLGR')
+    expect(screen.getByLabelText('Current price')).toHaveValue(null)
+    expect(screen.getByLabelText('Price currency')).toHaveValue('EUR')
+    rerender(<NetWorthPanel {...props} />)
+    fill('Current price', '200')
+    const another = { ...held, positions: [{ ticker: 'OTHR', quantity: 1 }] }
+    rerender(<NetWorthPanel {...props} portfolio={another} portfolios={[another]} />)
+    expect(screen.getByLabelText('Holding')).toHaveValue('OTHR')
+    expect(screen.getByLabelText('Current price')).toHaveValue(null)
+    expect(screen.getByLabelText('Price currency')).toHaveValue('USD')
   })
 
   it('fills in a live price when a quote provider is configured', async () => {

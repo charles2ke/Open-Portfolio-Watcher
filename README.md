@@ -114,9 +114,12 @@ from each product. Map the columns by hand if yours differs.
   (IRR) and Modified Dietz returns when all active holdings have prices dated on the valuation date;
   stale, undated or future-dated endpoint prices make performance returns unavailable. A fetched quote
   keeps the provider's observation date. Accounts holding only sample securities, with no later
-  activity, are measured up to the last sample close.
+  activity, are measured up to the last sample close. IRR is withheld when net cash flows change
+  direction more than once, because a unique rate cannot be assured.
   Sample prices do not reflect recorded corporate actions, so affected holdings require an
-  action-consistent manual endpoint price before gain and returns are available.
+  action-consistent manual endpoint price before gain and returns are available. Enter or refresh
+  that price for any holding, including sample securities, in the Net worth tab. Valuations also
+  withhold affected holdings when the price is undated or predates the latest recorded action.
 - **Trade previews** — weights and risk estimates require positive net portfolio value; previews are
   rejected when cash liabilities leave the portfolio with zero or negative equity.
 

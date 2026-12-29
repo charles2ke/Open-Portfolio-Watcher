@@ -461,6 +461,18 @@ export function openingBalances(portfolio: Portfolio): Position[] {
     .filter((position) => position.quantity > EPSILON)
 }
 
+/** Securities whose currently surviving lots were affected by a recorded action. */
+export function actionAffectedTickers(portfolio: Portfolio): Set<string> {
+  const affected = new Set<string>()
+  replayLedger(portfolio.transactions, {
+    method: 'fifo',
+    base: baseCurrency(portfolio),
+    openings: openingBalances(portfolio),
+    actionAffectedTickers: affected,
+  })
+  return affected
+}
+
 /** Adds every ticker a corporate action connects to the given ones. */
 export function withLinkedTickers(tickers: Set<string>, transactions: Transaction[]): Set<string> {
   const all = new Set(tickers)

@@ -2,7 +2,8 @@ import { roundTo } from '../lib/numbers'
 import { dividendPortfolio, dividendSummary } from './dividends'
 import { buildHoldings, concentration, riskMetrics } from './risk'
 import { getCompany } from './universe'
-import { baseCurrency } from './ledger'
+import { actionAffectedTickers, baseCurrency } from './ledger'
+import { holdingValuationPrice } from './netWorth'
 import type { Portfolio, Position } from './types'
 
 /** Forward-looking helpers on the sample dataset: income calendar and trade preview. */
@@ -94,11 +95,14 @@ export function previewTrade(
   if (company.security.currency !== base) {
     return { error: `Trade previews support only holdings in the account currency (${base}); ${trade.ticker.trim().toUpperCase()} is in ${company.security.currency}.` }
   }
+  const actionAffected = actionAffectedTickers(portfolio)
   const unsupported = portfolio.positions
     .map((position) => position.ticker)
     .filter((ticker) => {
       const holding = getCompany(ticker)
-      return portfolio.prices?.[ticker] !== undefined || !holding || holding.security.currency !== base
+      return portfolio.prices?.[ticker] !== undefined || !holding ||
+        holding.security.currency !== base ||
+        holdingValuationPrice(portfolio, ticker, actionAffected) === null
     })
   if (unsupported.length > 0) {
     return { error: `Trade previews cannot mix currencies or unpriced holdings: ${[...new Set(unsupported)].join(', ')}.` }
