@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { evaluateWatches } from './alerts'
-import { inQuietHours, loadAlertState, planAlerts, saveAlertState } from './alertHygiene'
+import { forgetWatch, inQuietHours, loadAlertState, planAlerts, saveAlertState } from './alertHygiene'
 import type { AlertState } from './alertHygiene'
 import { STORAGE_KEYS } from './storage'
 import type { Quote, Watch } from './types'
@@ -67,15 +67,31 @@ describe('planAlerts', () => {
     ])
   })
 
+  it('sends once when another open tab watches different symbols', () => {
+    const other = { ...watch, id: 'w2', symbol: 'AAPL' }
+    const quotes = { MSFT: quote(-6), AAPL: { ...quote(0), symbol: 'AAPL' } }
+    let state: AlertState = {}
+    let sent = 0
+    for (const minute of ['00', '01', '02']) {
+      for (const tab of [[watch, other], [other]]) {
+        const plan = planAlerts(tab, evaluateWatches(tab, quotes), quotes, state, at(`10:${minute}`))
+        state = plan.state
+        sent += plan.send.length
+      }
+    }
+    expect(sent).toBe(1)
+  })
+
   it('delays an alert until quiet hours end', () => {
     const quiet = { ...watch, quietStart: '22:00', quietEnd: '07:00' }
     expect(replay(quiet, [['06:59', -6], ['07:00', -6]])).toEqual(['Quiet', 'sent'])
   })
 
-  it('keeps state without a quote and drops it with the watch', () => {
+  it('keeps state without a quote and drops it only when the watch is removed', () => {
     const state = { 'MSFT:dip:5': { lastSentAt: 1, armed: false } }
     expect(planAlerts([watch], [], {}, state, at('10:00')).state).toEqual(state)
-    expect(planAlerts([], [], {}, state, at('10:00')).state).toEqual({})
+    expect(planAlerts([], [], {}, state, at('10:00')).state).toEqual(state)
+    expect(forgetWatch({ ...state, 'AAPL:dip:5': state['MSFT:dip:5'] }, watch)).toEqual({ 'AAPL:dip:5': state['MSFT:dip:5'] })
   })
 })
 

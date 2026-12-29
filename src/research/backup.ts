@@ -1,6 +1,9 @@
 import { STORAGE_KEYS } from '../lib/storage'
 import { isValidSymbol } from '../lib/market'
+import { IMPORT_FIELDS } from './csvImport'
+import { TRANSACTION_LABELS, validateTransaction } from './ledger'
 import { RESEARCH_KEYS } from './store'
+import type { Transaction } from './types'
 
 /**
  * Encrypted backup of everything the user created. The file is encrypted in the
@@ -30,14 +33,53 @@ function shape(fields: Record<string, Check>): Check {
   return (value) => isRecord(value) && Object.entries(fields).every(([key, check]) => check(value[key]))
 }
 
+const isPositive: Check = (value) => isNumber(value) && Number(value) > 0
+const isCurrency: Check = (value) => isText(value) && /^[A-Z]{3}$/.test(String(value))
+const isTime: Check = (value) => isText(value) && /^(\d{2}:\d{2})?$/.test(String(value))
+
+function optional(check: Check): Check {
+  return (value) => value === undefined || check(value)
+}
+
+function oneOf(...values: string[]): Check {
+  return (value) => values.includes(value as string)
+}
+
+/** A record whose every value passes the check. */
+function mapOf(check: Check): Check {
+  return (value) => isRecord(value) && Object.values(value).every(check)
+}
+
 function list(check: Check): Check {
   return (value) => Array.isArray(value) && value.every(check)
 }
 
+const isPosition = shape({ ticker: isSymbol, quantity: isNumber })
+
+const isTransaction: Check = (value) =>
+  shape({
+    id: isText,
+    date: isText,
+    ticker: isText,
+    type: oneOf(...Object.keys(TRANSACTION_LABELS)),
+    quantity: isNumber,
+    price: isNumber,
+    fee: optional(isNumber),
+    currency: optional(isText),
+    fxRate: optional(isNumber),
+    ratio: optional(isNumber),
+    newTicker: optional(isText),
+    costShare: optional(isNumber),
+  })(value) && validateTransaction(value as Transaction) === null
+
 /** Every key a backup may contain, with the minimum shape the app relies on. */
 const CHECKS: Record<string, Check> = {
   [STORAGE_KEYS.watches]: list(
-    shape({ id: isText, symbol: isSymbol, dipPercent: isNumber, risePercent: isNumber, channels: list(isText), email: isText, phone: isText }),
+    shape({
+      id: isText, symbol: isSymbol, dipPercent: isNumber, risePercent: isNumber, channels: list(isText), email: isText, phone: isText,
+      targetBelow: optional(isNumber), targetAbove: optional(isNumber), cooldownMinutes: optional(isNumber),
+      quietStart: optional(isTime), quietEnd: optional(isTime),
+    }),
   ),
   [STORAGE_KEYS.theme]: (value) => value === 'light' || value === 'dark',
   [RESEARCH_KEYS.portfolios]: list(
@@ -46,10 +88,11 @@ const CHECKS: Record<string, Check> = {
       name: isText,
       cash: isNumber,
       benchmark: isText,
-      positions: list(shape({ ticker: isSymbol, quantity: isNumber })),
-      transactions: list(
-        shape({ id: isText, date: isText, ticker: isText, type: isText, quantity: isNumber, price: isNumber }),
-      ),
+      positions: list(isPosition),
+      transactions: list(isTransaction),
+      currency: optional(isCurrency),
+      openings: optional(list(isPosition)),
+      prices: optional(mapOf(shape({ price: isPositive, currency: isCurrency, asOf: isText, source: isText }))),
     }),
   ),
   [RESEARCH_KEYS.watchlists]: list(shape({ id: isText, name: isText, tickers: list(isText) })),
@@ -59,8 +102,20 @@ const CHECKS: Record<string, Check> = {
   [RESEARCH_KEYS.screens]: list(shape({ id: isText, name: isText })),
   [RESEARCH_KEYS.rules]: list(shape({ id: isText, type: isText, threshold: isNumber })),
   [RESEARCH_KEYS.profile]: shape({ investmentAmount: isNumber, riskTolerance: isText, accountType: isText }),
-  [RESEARCH_KEYS.importMappings]: isRecord,
-  [RESEARCH_KEYS.netWorth]: shape({ currency: isText, rates: isRecord, items: list(shape({ id: isText, value: isNumber })) }),
+  [RESEARCH_KEYS.importMappings]: mapOf(
+    shape({
+      columns: shape(Object.fromEntries(IMPORT_FIELDS.map((field) => [field.id, optional(isText)]))),
+      dateFormat: oneOf('ymd', 'mdy', 'dmy'),
+      decimal: oneOf('.', ','),
+    }),
+  ),
+  [RESEARCH_KEYS.netWorth]: shape({
+    currency: isCurrency,
+    rates: mapOf(isPositive),
+    items: list(
+      shape({ id: isText, name: isText, kind: oneOf('asset', 'liability'), value: isPositive, currency: isCurrency }),
+    ),
+  }),
 }
 
 export type BackupData = Record<string, unknown>

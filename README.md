@@ -83,6 +83,9 @@ Open **Accounts & Tax → Import** and choose a CSV file. Nothing changes until 
 which marks each row as new, duplicate or error. Importing the same file again adds nothing. The column
 mapping is remembered for each account.
 
+Reversed or cancelled trades (rows with an unexpected negative amount) are reported as errors rather than
+imported as new trades, so correct those by hand.
+
 | Layout | Expected columns |
 | --- | --- |
 | Generic CSV | Date, Type, Ticker, Quantity, Price, Amount, Fee, Currency, FX rate, Ratio, New ticker (common synonyms are recognised) |

@@ -280,7 +280,8 @@ function readRow(
     if (text(field) === '') continue
     const value = parseNumber(text(field), mapping.decimal)
     if (value === null) return { error: `“${text(field)}” is not a valid number for ${field}.` }
-    numbers[field] = Math.abs(value)
+    // Brokers often export charges as negative amounts.
+    numbers[field] = field === 'fee' ? Math.abs(value) : value
   }
   const isTrade = type === 'buy' || type === 'sell'
   const isCash = type === 'deposit' || type === 'withdrawal'
@@ -294,6 +295,16 @@ function readRow(
     quantity = 1
   } else if (type === 'dividend' && numbers.price === undefined) {
     return { error: 'The dividend amount is missing.' }
+  }
+  // A sale or withdrawal is commonly exported as a negative; anywhere else a
+  // minus sign means the row cancels an earlier one.
+  if (type === 'sell') quantity = Math.abs(quantity)
+  if (type === 'withdrawal') {
+    quantity = Math.abs(quantity)
+    price = Math.abs(price)
+  }
+  if (!isCorporateAction(type) && (quantity < 0 || price < 0)) {
+    return { error: 'The negative value looks like a reversal. Remove this row and the one it cancels from the file.' }
   }
   const transaction: Transaction = {
     id,
@@ -395,6 +406,12 @@ function importWarnings(added: Transaction[], portfolio: Portfolio): string[] {
     )
   }
   return warnings
+}
+
+/** Transactions whose effect on cash is unknown because no exchange rate was recorded. */
+export function unknownCashEffects(portfolio: Portfolio, added: Transaction[]): number {
+  const base = baseCurrency(portfolio)
+  return added.filter((transaction) => cashEffect(transaction, base) === null).length
 }
 
 /** Applies a dry run to the account, optionally moving its cash balance too. */

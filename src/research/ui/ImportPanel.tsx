@@ -9,6 +9,7 @@ import {
   MAX_CSV_BYTES,
   parseCsv,
   previewImport,
+  unknownCashEffects,
 } from '../csvImport'
 import { formatNumber } from '../format'
 import { TRANSACTION_LABELS } from '../ledger'
@@ -76,6 +77,7 @@ export function ImportPanel({ portfolio, onImport }: Props) {
     : portfolio
   const missing = IMPORT_FIELDS.filter((field) => field.required && !mapping.columns[field.id])
   const preview = table && missing.length === 0 ? previewImport(table, mapping, account, ids.batch) : null
+  const cashUnknown = preview && moveCash ? unknownCashEffects(account, preview.added) : 0
   const accountReady = account.name !== '' && (!isNew || /^[A-Z]{3}$/.test(currency.trim().toUpperCase()))
 
   return (
@@ -218,7 +220,7 @@ export function ImportPanel({ portfolio, onImport }: Props) {
             <button
               type="button"
               className="btn btn--sm"
-              disabled={preview.added.length === 0 || !accountReady}
+              disabled={preview.added.length === 0 || !accountReady || cashUnknown > 0}
               onClick={() => {
                 saveImportMapping(account.id, mapping)
                 onImport(
@@ -230,6 +232,12 @@ export function ImportPanel({ portfolio, onImport }: Props) {
               Import {countText(preview.added.length)}
             </button>
           </div>
+          {cashUnknown > 0 ? (
+            <p className="form-error" role="alert">
+              {countText(cashUnknown)} without an exchange rate, so the cash balance cannot be updated. Map an exchange
+              rate column, or untick the cash option.
+            </p>
+          ) : null}
           {accountReady ? null : (
             <p className="empty">Enter an account name and a three-letter currency code to continue.</p>
           )}

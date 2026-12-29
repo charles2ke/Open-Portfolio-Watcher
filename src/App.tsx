@@ -8,7 +8,7 @@ import { TickerCard } from './components/TickerCard'
 import { WatchForm } from './components/WatchForm'
 import { completeSignIn, loadUser, signIn, signOut } from './lib/auth'
 import { evaluateWatches } from './lib/alerts'
-import { loadAlertState, planAlerts, saveAlertState } from './lib/alertHygiene'
+import { forgetWatch, loadAlertState, planAlerts, saveAlertState } from './lib/alertHygiene'
 import type { AlertState } from './lib/alertHygiene'
 import { deliverAlerts } from './lib/notifications'
 import { fetchQuote } from './lib/market'
@@ -99,9 +99,16 @@ export default function App() {
     setWatches((current) => [...current, createWatch(draft, newId())])
   }, [])
 
-  const handleRemove = useCallback((id: string) => {
-    setWatches((current) => removeWatch(current, id))
-  }, [])
+  const handleRemove = useCallback(
+    (id: string) => {
+      for (const watch of watches.filter((entry) => entry.id === id)) {
+        alertState.current = forgetWatch(loadAlertState(alertState.current), watch)
+        saveAlertState(alertState.current)
+      }
+      setWatches((current) => removeWatch(current, id))
+    },
+    [watches],
+  )
 
   const alerts = useMemo(() => evaluateWatches(watches, quotes), [watches, quotes])
 

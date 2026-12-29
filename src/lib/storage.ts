@@ -9,11 +9,13 @@ export function readJSON<T>(key: string, fallback: T): T {
   }
 }
 
-export function writeJSON(key: string, value: unknown): void {
+/** Returns whether the value was stored; storage can be full or blocked. */
+export function writeJSON(key: string, value: unknown): boolean {
   try {
     globalThis.localStorage.setItem(key, JSON.stringify(value))
+    return true
   } catch {
-    /* storage unavailable (private mode / quota) - ignore */
+    return false
   }
 }
 

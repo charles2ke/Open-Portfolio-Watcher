@@ -31,7 +31,7 @@ function buildQuote(
   symbol: string,
   price: number,
   previousClose: number,
-  currency: string,
+  currency: string | null,
   series: number[],
 ): Quote {
   return {
@@ -39,7 +39,8 @@ function buildQuote(
     price,
     previousClose,
     changePercent: roundTo(percentChange(previousClose, price)),
-    currency,
+    currency: currency ?? 'USD',
+    ...(currency === null ? { currencyAssumed: true } : {}),
     series,
   }
 }
@@ -57,7 +58,7 @@ export function parseFinnhub(payload: unknown, symbol: string): Quote | null {
   if (price === null || price === 0 || previousClose === null || previousClose === 0) return null
   const series = [previousClose, numeric(data.o), numeric(data.l), numeric(data.h), price]
     .filter((value): value is number => value !== null && value !== 0)
-  return buildQuote(symbol, price, previousClose, 'USD', series)
+  return buildQuote(symbol, price, previousClose, null, series)
 }
 
 /**
@@ -81,7 +82,7 @@ export function parseAlphaVantage(payload: unknown, symbol: string): Quote | nul
     numeric(quote['03. high']),
     price,
   ].filter((value): value is number => value !== null && value !== 0)
-  return buildQuote(symbol, price, previousClose, 'USD', series)
+  return buildQuote(symbol, price, previousClose, null, series)
 }
 
 interface CustomPayload {
@@ -101,7 +102,7 @@ export function parseCustom(payload: unknown, symbol: string): Quote | null {
     : []
   if (price === null || series.length === 0) return null
   const previousClose = typeof data.previousClose === 'number' ? data.previousClose : series[0]
-  const currency = typeof data.currency === 'string' ? data.currency : 'USD'
+  const currency = typeof data.currency === 'string' ? data.currency : null
   return buildQuote(symbol, price, previousClose, currency, series)
 }
 

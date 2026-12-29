@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { newId } from '../../lib/ids'
 import { normalizeSymbol } from '../../lib/market'
-import { applyImport } from '../csvImport'
+import { applyImport, unknownCashEffects } from '../csvImport'
 import { formatNumber } from '../format'
 import { isCorporateAction, TRANSACTION_LABELS, validateTransaction } from '../ledger'
 import { InputField, SelectField } from './fields'
@@ -81,7 +81,11 @@ export function ActivityPanel({ portfolio, today, onRecord }: Props) {
             fxRate: optional(form.fxRate),
           }),
     }
-    const problem = validateTransaction(transaction)
+    const problem =
+      validateTransaction(transaction) ??
+      (moveCash && unknownCashEffects(portfolio, [transaction]) > 0
+        ? 'Enter the exchange rate to the account currency, or untick the cash option.'
+        : null)
     setError(problem ?? '')
     if (problem !== null) return
     onRecord(applyImport(portfolio, [transaction], moveCash), `${TRANSACTION_LABELS[type]} recorded.`)

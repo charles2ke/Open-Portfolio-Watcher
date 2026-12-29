@@ -15,6 +15,7 @@ describe('parseFinnhub', () => {
       previousClose: 100,
       changePercent: 10,
       currency: 'USD',
+      currencyAssumed: true,
       series: [100, 101, 99, 112, 110],
     })
   })
@@ -53,6 +54,7 @@ describe('parseAlphaVantage', () => {
       previousClose: 100,
       changePercent: 10,
       currency: 'USD',
+      currencyAssumed: true,
       series: [100, 101, 99, 112, 110],
     })
   })

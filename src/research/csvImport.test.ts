@@ -117,6 +117,28 @@ describe('previewImport', () => {
     expect(result.rows[0].message).toContain(message)
   })
 
+  it('accepts conventional minus signs and refuses reversals', () => {
+    const result = preview(
+      [
+        'Date,Type,Ticker,Quantity,Price,Fee,Amount',
+        '2024-01-02,Buy,ACME,10,5,-1,-51',
+        '2024-01-03,Sell,ACME,-4,6,,24',
+        '2024-01-04,Withdrawal,,,,,-20',
+        '2024-01-05,Dividend,ACME,,,,50',
+        '2024-01-06,Dividend,ACME,,,,-50',
+        '2024-01-07,Buy,ACME,-10,5,,50',
+        '2024-01-08,Deposit,,,,,-500',
+      ].join('\n'),
+    )
+    expect(result.rows.map((row) => row.status)).toEqual(['new', 'new', 'new', 'new', 'error', 'error', 'error'])
+    expect(result.rows[4].message).toContain('looks like a reversal')
+    expect(result.added.slice(0, 3)).toMatchObject([
+      { quantity: 10, fee: 1 },
+      { quantity: 4, price: 6 },
+      { quantity: 1, price: 20 },
+    ])
+  })
+
   it('warns about sample tickers, missing rates and holdings without history', () => {
     const { warnings } = preview(
       'Date,Type,Ticker,Quantity,Price,Currency\n2024-01-02,Buy,ARCL,1,1,EUR',

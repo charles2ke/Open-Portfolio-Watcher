@@ -83,6 +83,15 @@ describe('Import', () => {
     expect(latest[0]).toEqual(empty)
   })
 
+  it('will not move cash by an unknown amount', async () => {
+    show()
+    await upload('Date,Type,Ticker,Quantity,Price,Currency\n2025-01-02,Buy,REAL,1,10,EUR')
+    await screen.findByText(/1 new/)
+    await userEvent.click(screen.getByLabelText(/update the account’s cash balance/))
+    expect(screen.getByRole('alert')).toHaveTextContent('1 transaction without an exchange rate')
+    expect(screen.getByRole('button', { name: 'Import 1 transaction' })).toBeDisabled()
+  })
+
   it('creates an account and removes it again on undo', async () => {
     show()
     await upload(CSV)
@@ -201,6 +210,9 @@ describe('Activity', () => {
     fill('Shares', '1')
     fill('Price per share', '80')
     fill('Transaction currency', 'eur')
+    await click('Record')
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter the exchange rate')
+    expect(latest[0].cash).toBe(1045)
     fill('Exchange rate to account currency', '1.1')
     await userEvent.click(screen.getByLabelText('Update the cash balance'))
     await click('Record')
@@ -314,6 +326,21 @@ describe('Net worth', () => {
     expect(await screen.findByDisplayValue('130')).toBeInTheDocument()
     await click('Save price')
     expect(latest[0].prices?.OTHR).toMatchObject({ price: 130, source: expect.stringContaining('Live quote') })
+  })
+})
+
+describe('Live price without a currency', () => {
+  it('asks for the currency instead of assuming dollars', async () => {
+    vi.stubEnv('VITE_MARKET_PROVIDER', 'finnhub')
+    vi.stubEnv('VITE_MARKET_API_KEY', 'k')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ c: 380, pc: 379 }) }))
+    show(held)
+    await openTab('Net worth')
+    await click('Get live price')
+    expect(await screen.findByRole('alert')).toHaveTextContent('finnhub does not say which currency')
+    expect(screen.getByLabelText('Price currency')).toHaveValue('')
+    await click('Save price')
+    expect(latest[0].prices).toBeUndefined()
   })
 })
 

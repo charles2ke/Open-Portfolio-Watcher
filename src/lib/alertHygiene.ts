@@ -58,7 +58,8 @@ export function planAlerts(
   const send: TriggeredAlert[] = []
   const held: AlertDelivery[] = []
   const notified: AlertDelivery[] = []
-  const state: AlertState = {}
+  // Another tab may be watching other symbols, so its entries are kept.
+  const state: AlertState = { ...previous }
   const active = new Map(alerts.map((alert) => [alertKey(alert), alert]))
 
   for (const watch of watches) {
@@ -72,7 +73,6 @@ export function planAlerts(
         continue
       }
       const hold = (list: AlertDelivery[], detail: string) => {
-        if (entry) state[key] = entry
         list.push({ key, status: 'held', detail })
       }
       if (entry && !entry.armed) {
@@ -88,6 +88,12 @@ export function planAlerts(
     }
   }
   return { send, held, notified, state }
+}
+
+/** Drops the state of a removed watch, so adding it again starts afresh. */
+export function forgetWatch(state: AlertState, watch: Watch): AlertState {
+  const keys = watchAlertKeys(watch)
+  return Object.fromEntries(Object.entries(state).filter(([key]) => !keys.includes(key)))
 }
 
 /** `fallback` keeps de-duplication working when localStorage is unavailable. */

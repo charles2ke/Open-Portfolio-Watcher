@@ -285,38 +285,68 @@ function quantityOf(positions: Position[], ticker: string): number {
   return positions.find((position) => position.ticker === ticker)?.quantity ?? 0
 }
 
-/** Holdings that no recorded transaction explains. */
+/**
+ * Holdings that no recorded transaction explains. A position edited by hand
+ * changes its opening balance; when corporate actions make that ambiguous the
+ * stored balance is kept and the tax report flags the difference.
+ */
 export function openingBalances(portfolio: Portfolio): Position[] {
-  if (portfolio.openings) return portfolio.openings
-  const recorded = lotPositions(replayLedger(portfolio.transactions, { method: 'fifo', base: '' }).lots)
-  return portfolio.positions
-    .map(({ ticker, quantity }) => ({ ticker, quantity: quantity - quantityOf(recorded, ticker) }))
+  const { openings = [], positions, transactions } = portfolio
+  const recorded = lotPositions(replayLedger(transactions, { method: 'fifo', base: '', openings }).lots)
+  const linked = new Set(
+    transactions.flatMap(({ ticker, newTicker }) => (newTicker === undefined ? [] : [ticker, newTicker])),
+  )
+  const split = new Set(transactions.filter(({ type }) => type === 'split').map(({ ticker }) => ticker))
+  return [...new Set([...openings, ...positions].map((position) => position.ticker))]
+    .map((ticker) => {
+      const opening = quantityOf(openings, ticker)
+      const held = quantityOf(positions, ticker)
+      const change = held - quantityOf(recorded, ticker)
+      if (Math.abs(change) <= 1e-6 || linked.has(ticker)) return { ticker, quantity: opening }
+      if (split.has(ticker)) return { ticker, quantity: held === 0 ? 0 : opening }
+      return { ticker, quantity: roundTo(opening + change, 8) }
+    })
     .filter((position) => position.quantity > EPSILON)
+}
+
+/** Adds every ticker a corporate action connects to the given ones. */
+function withLinkedTickers(tickers: Set<string>, transactions: Transaction[]): Set<string> {
+  const all = new Set(tickers)
+  let size: number
+  do {
+    size = all.size
+    for (const { ticker, newTicker } of transactions) {
+      if (newTicker !== undefined && (all.has(ticker) || all.has(newTicker))) all.add(ticker).add(newTicker)
+    }
+  } while (all.size > size)
+  return all
 }
 
 /**
  * Adds transactions and recalculates positions by replaying the whole history,
  * so an import that predates a recorded split is still adjusted by it. A
- * position that was edited or removed by hand is taken as it stands and only
- * the new transactions are applied to it.
+ * position that was edited or removed by hand is taken as it stands, together
+ * with any security a corporate action links it to, and only the new
+ * transactions are applied to them.
  */
 export function recordTransactions(portfolio: Portfolio, added: Transaction[]): Portfolio {
   const openings = openingBalances(portfolio)
   const replayed = (transactions: Transaction[], from: Position[]) =>
     lotPositions(replayLedger(transactions, { method: 'fifo', base: '', openings: from }).lots)
   const before = replayed(portfolio.transactions, openings)
-  const edited = new Set(
-    [...before, ...portfolio.positions]
-      .map((position) => position.ticker)
-      .filter(
-        (ticker) => Math.abs(quantityOf(before, ticker) - quantityOf(portfolio.positions, ticker)) > 1e-6,
-      ),
+  const edited = withLinkedTickers(
+    new Set(
+      [...before, ...portfolio.positions]
+        .map((position) => position.ticker)
+        .filter(
+          (ticker) => Math.abs(quantityOf(before, ticker) - quantityOf(portfolio.positions, ticker)) > 1e-6,
+        ),
+    ),
+    portfolio.transactions,
   )
   const positions = replayed(
     [
-      ...portfolio.transactions.filter(
-        (transaction) => !edited.has(transaction.ticker) && !edited.has(transaction.newTicker ?? ''),
-      ),
+      ...portfolio.transactions.filter((transaction) => !edited.has(transaction.ticker)),
       ...added,
     ],
     [

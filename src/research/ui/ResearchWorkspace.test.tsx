@@ -43,6 +43,17 @@ describe('ResearchWorkspace', () => {
     expect(screen.getAllByText(/ARCL/).length).toBeGreaterThan(0)
   })
 
+  it('warns when portfolio changes cannot be stored', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota')
+    })
+    renderWorkspace()
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be saved')
+    setItem.mockRestore()
+    await userEvent.click(screen.getByRole('button', { name: 'New portfolio' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('creates and switches portfolios', async () => {
     renderWorkspace()
     await userEvent.click(screen.getByRole('button', { name: 'New portfolio' }))

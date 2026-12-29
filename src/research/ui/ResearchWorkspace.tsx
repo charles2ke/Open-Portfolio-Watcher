@@ -63,6 +63,7 @@ export function ResearchWorkspace({
   })
   const [reports, setReports] = useState<ResearchReport[]>(() => loadReports())
   const [screens, setScreens] = useState<SavedScreen[]>(() => loadScreens())
+  const [unsaved, setUnsaved] = useState(false)
   const [profile, setProfile] = useState<InvestorProfile>(() => loadProfile())
 
   const portfolio = selectPortfolio(portfolios, portfolioId)
@@ -77,7 +78,9 @@ export function ResearchWorkspace({
     globalThis.scrollTo(0, 0)
   }, [module, ticker, lookup])
 
-  useEffect(() => savePortfolios(portfolios), [portfolios])
+  // Only the write itself reveals whether storage is full.
+  // oxlint-disable-next-line react/set-state-in-effect
+  useEffect(() => setUnsaved(!savePortfolios(portfolios)), [portfolios])
   useEffect(() => saveWatchlists(watchlists), [watchlists])
   useEffect(() => saveReports(reports), [reports])
   useEffect(() => saveScreens(screens), [screens])
@@ -188,6 +191,12 @@ export function ResearchWorkspace({
       </nav>
 
       <main className="workspace__main">
+        {unsaved ? (
+          <p className="form-error" role="alert">
+            Your portfolio changes could not be saved: this browser’s storage is full or blocked. They will be lost when
+            you close or reload this page. A backup will not include them.
+          </p>
+        ) : null}
         <GlobalSearch
           onSelect={openCompany}
           lookup={

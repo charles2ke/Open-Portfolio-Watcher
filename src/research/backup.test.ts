@@ -8,7 +8,7 @@ const PASSPHRASE = 'correct horse battery'
 function seed() {
   const values: Record<string, unknown> = {
     [STORAGE_KEYS.watches]: [
-      { id: '1', symbol: 'MSFT', dipPercent: 5, risePercent: 5, channels: ['email'], email: 'a@b.co', phone: '' },
+      { id: '1', symbol: 'MSFT', dipPercent: 5, risePercent: 5, channels: ['email'], email: 'a@b.co', phone: '', quietStart: '22:00', quietEnd: '' },
     ],
     [STORAGE_KEYS.theme]: 'dark',
     [RESEARCH_KEYS.portfolios]: [
@@ -19,8 +19,8 @@ function seed() {
     [RESEARCH_KEYS.screens]: [{ id: 's', name: 'Value' }],
     [RESEARCH_KEYS.rules]: [{ id: 'x', type: 'price', threshold: 5 }],
     [RESEARCH_KEYS.profile]: DEFAULT_PROFILE,
-    [RESEARCH_KEYS.importMappings]: {},
-    [RESEARCH_KEYS.netWorth]: { currency: 'USD', rates: {}, items: [{ id: 'i', value: 1 }] },
+    [RESEARCH_KEYS.importMappings]: { core: { columns: { date: 'Date' }, dateFormat: 'ymd', decimal: '.' } },
+    [RESEARCH_KEYS.netWorth]: { currency: 'USD', rates: { EUR: 1.1 }, items: [{ id: 'i', name: 'Car', kind: 'asset', value: 1, currency: 'USD' }] },
   }
   for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value))
 }
@@ -69,6 +69,26 @@ describe('backup', () => {
     }
     const file = await encryptBackup([] as unknown as Record<string, unknown>, PASSPHRASE, 'now')
     await expect(decryptBackup(file, PASSPHRASE)).rejects.toThrow('contents are not valid.')
+  })
+
+  it('rejects contents that would break or corrupt the app', async () => {
+    const trade = { id: 't', date: '2024-01-01', ticker: 'ACME', type: 'buy', quantity: 1, price: 2 }
+    const portfolios = [
+      { openings: 'x' },
+      { currency: 'dollars' },
+      { prices: { ACME: { price: -1, currency: 'USD', asOf: 'x', source: 'x' } } },
+      { transactions: [{ ...trade, type: 'bonus' }] },
+      { transactions: [{ ...trade, date: '2024-31-31' }] },
+      { transactions: [{ ...trade, fee: '5' }] },
+    ].map((change) => ({ [RESEARCH_KEYS.portfolios]: [{ ...defaultPortfolio(), ...change }] }))
+    for (const data of [
+      ...portfolios,
+      { [RESEARCH_KEYS.importMappings]: { a: {} } },
+      { [RESEARCH_KEYS.netWorth]: { currency: 'USD', rates: { EUR: 0 }, items: [] } },
+    ]) {
+      const file = await encryptBackup(data, PASSPHRASE, 'now')
+      await expect(decryptBackup(file, PASSPHRASE)).rejects.toThrow('contents are not valid (')
+    }
   })
 
   it('puts the previous data back when storage runs out', () => {

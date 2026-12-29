@@ -67,8 +67,8 @@ export function loadPortfolios(): Portfolio[] {
   return loadArray(RESEARCH_KEYS.portfolios, [defaultPortfolio()])
 }
 
-export function savePortfolios(portfolios: Portfolio[]): void {
-  writeJSON(RESEARCH_KEYS.portfolios, portfolios)
+export function savePortfolios(portfolios: Portfolio[]): boolean {
+  return writeJSON(RESEARCH_KEYS.portfolios, portfolios)
 }
 
 export function loadWatchlists(): ResearchWatchlist[] {

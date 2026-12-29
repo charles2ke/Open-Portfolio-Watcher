@@ -108,12 +108,17 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
 
   async function loadLivePrice(provider: string) {
     const quote = await fetchLiveQuote(price.ticker)
-    setError(quote ? '' : `No live price for ${price.ticker} is available.`)
+    if (!quote) setError(`No live price for ${price.ticker} is available.`)
+    else if (quote.currencyAssumed) {
+      setError(
+        `${provider} does not say which currency this price is in. Enter it, and check the unit: London shares, for example, are often quoted in pence.`,
+      )
+    } else setError('')
     if (quote) {
       setPrice({
         ticker: price.ticker,
         value: String(quote.price),
-        currency: quote.currency,
+        currency: quote.currencyAssumed ? '' : quote.currency,
         source: `Live quote (${provider})`,
       })
     }

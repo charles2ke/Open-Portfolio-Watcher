@@ -205,6 +205,60 @@ describe('recordTransactions', () => {
   })
 })
 
+describe('hand-edited positions with recorded history', () => {
+  const deposit = () => tx({ type: 'deposit', ticker: '', quantity: 1, price: 500 })
+  const without = (portfolio: Portfolio, ticker: string): Portfolio => ({
+    ...portfolio,
+    positions: portfolio.positions.filter((position) => position.ticker !== ticker),
+  })
+
+  it('keeps a spun-off holding when its parent is removed', () => {
+    const start = account({ positions: [{ ticker: 'PAR', quantity: 100 }] })
+    const spun = recordTransactions(start, [tx({ type: 'spin-off', ticker: 'PAR', newTicker: 'SPN', ratio: 0.5, costShare: 0.2 })])
+    const next = recordTransactions(without(spun, 'PAR'), [deposit()])
+    expect(next.positions).toEqual([{ ticker: 'SPN', quantity: 50 }])
+    expect(recordTransactions(next, [deposit()]).positions).toEqual([{ ticker: 'SPN', quantity: 50 }])
+  })
+
+  it('does not bring back a renamed holding that was removed', () => {
+    const start = account({ positions: [{ ticker: 'OLD', quantity: 100 }] })
+    const renamed = recordTransactions(start, [tx({ type: 'ticker-change', ticker: 'OLD', newTicker: 'NEW' })])
+    expect(recordTransactions(without(renamed, 'NEW'), [deposit()]).positions).toEqual([])
+  })
+
+  it('drops the unknown opening shares once the position is removed, so real history can replace them', () => {
+    const start = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 220 }] }), [deposit()])
+    const removed = without(start, 'ACME')
+    expect(openingBalances(removed)).toEqual([])
+    const next = recordTransactions(removed, [
+      tx({ quantity: 320, price: 10 }),
+      tx({ type: 'sell', date: '2024-02-01', quantity: 100, price: 20 }),
+    ])
+    expect(next.positions).toEqual([{ ticker: 'ACME', quantity: 220 }])
+    const report = buildTaxReport(next, 'fifo')
+    expect(report.realised.map((entry) => entry.gain)).toEqual([1000])
+  })
+
+  it('keeps the opening shares that recorded sales came from', () => {
+    const sale = tx({ type: 'sell', quantity: 100, price: 20 })
+    const start = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 220 }] }), [sale])
+    expect(openingBalances(without(start, 'ACME'))).toEqual([{ ticker: 'ACME', quantity: 100 }])
+    const sold = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 100 }] }), [sale])
+    expect(openingBalances(sold)).toEqual([{ ticker: 'ACME', quantity: 100 }])
+  })
+
+  it('treats shares added by hand as an opening balance, but not across a split', () => {
+    const bought = recordTransactions(account(), [tx({ quantity: 10 })])
+    expect(openingBalances({ ...bought, positions: [{ ticker: 'ACME', quantity: 15 }] })).toEqual([{ ticker: 'ACME', quantity: 5 }])
+    const split = recordTransactions(bought, [tx({ type: 'split', ratio: 2, date: '2024-02-01' })])
+    expect(openingBalances({ ...split, positions: [{ ticker: 'ACME', quantity: 25 }] })).toEqual([])
+    expect(openingBalances({ ...split, positions: [] })).toEqual([])
+    const opened = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 10 }] }), [tx({ type: 'split', ratio: 2 })])
+    expect(openingBalances({ ...opened, positions: [{ ticker: 'ACME', quantity: 25 }] })).toEqual([{ ticker: 'ACME', quantity: 10 }])
+    expect(openingBalances({ ...opened, positions: [] })).toEqual([])
+  })
+})
+
 describe('transaction rules', () => {
   it('computes signed cash effects in the base currency', () => {
     expect(cashEffect(tx({ fee: 5 }), 'USD')).toBe(-1005)
