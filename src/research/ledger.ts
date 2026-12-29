@@ -183,8 +183,19 @@ export function replayLedger(
   const sell = (transaction: Transaction, rate: number | null) => {
     const { id, ticker, date, quantity } = transaction
     const net = quantity * transaction.price - (transaction.fee ?? 0)
-    const dispose = (acquired: string | null, sold: number, cost: number | null) => {
-      const proceeds = rate === null ? null : roundTo((net * rate * sold) / quantity)
+    const totalProceeds = rate === null ? null : roundTo(net * rate)
+    let allocatedProceeds = 0
+    let allocatedQuantity = 0
+    const dispose = (acquired: string | null, sold: number, cost: number | null, final: boolean) => {
+      let proceeds: number | null
+      if (totalProceeds === null) proceeds = null
+      else if (final) proceeds = roundTo(totalProceeds - allocatedProceeds)
+      else {
+        allocatedQuantity += sold
+        const cumulativeProceeds = roundTo((totalProceeds * allocatedQuantity) / quantity)
+        proceeds = roundTo(cumulativeProceeds - allocatedProceeds)
+      }
+      if (proceeds !== null) allocatedProceeds = roundTo(allocatedProceeds + proceeds)
       const roundedCost = cost === null ? null : roundTo(cost)
       realised.push({
         id: `${id}-${realised.length}`,
@@ -202,13 +213,13 @@ export function replayLedger(
       if (remaining <= EPSILON) break
       const sold = Math.min(lot.quantity, remaining)
       const cost = scaled(lot.cost, sold / lot.quantity)
-      dispose(lot.acquired, sold, cost)
+      dispose(lot.acquired, sold, cost, remaining - sold <= EPSILON)
       lot.cost = scaled(lot.cost, 1 - sold / lot.quantity)
       lot.quantity -= sold
       remaining -= sold
     }
     if (remaining > EPSILON) {
-      dispose(null, remaining, null)
+      dispose(null, remaining, null, true)
       issues.push(
         `${ticker} sale on ${date}: ${roundTo(remaining, 6)} more shares were sold than the history shows as bought, so their cost basis is not available.`,
       )
@@ -322,6 +333,39 @@ function withLinkedTickers(tickers: Set<string>, transactions: Transaction[]): S
   return all
 }
 
+function reconcileManualPrices(
+  prices: NonNullable<Portfolio['prices']>,
+  actions: Transaction[],
+): Portfolio['prices'] {
+  const next = { ...prices }
+  for (const action of sortTransactions(actions)) {
+    if (!isCorporateAction(action.type)) continue
+    const oldPrice = next[action.ticker]
+    if (oldPrice === undefined) continue
+    if (oldPrice.asOf >= action.date) continue
+    if (action.type === 'split') {
+      if (action.ratio !== undefined && positive(action.ratio)) {
+        next[action.ticker] = { ...oldPrice, price: oldPrice.price / action.ratio }
+      }
+    } else if (action.type === 'ticker-change') {
+      delete next[action.ticker]
+      if (action.newTicker !== undefined && next[action.newTicker] === undefined) next[action.newTicker] = oldPrice
+    } else if (action.type === 'merger') {
+      delete next[action.ticker]
+      if (
+        action.newTicker !== undefined &&
+        next[action.newTicker] === undefined &&
+        action.ratio !== undefined && positive(action.ratio)
+      ) {
+        next[action.newTicker] = { ...oldPrice, price: oldPrice.price / action.ratio }
+      }
+    } else {
+      delete next[action.ticker]
+    }
+  }
+  return Object.keys(next).length === 0 ? undefined : next
+}
+
 /**
  * Adds transactions and recalculates positions by replaying the whole history,
  * so an import that predates a recorded split is still adjusted by it. A
@@ -354,7 +398,13 @@ export function recordTransactions(portfolio: Portfolio, added: Transaction[]): 
       ...portfolio.positions.filter((position) => edited.has(position.ticker)),
     ],
   )
-  return { ...portfolio, openings, positions, transactions: [...portfolio.transactions, ...added] }
+  const next = { ...portfolio, openings, positions, transactions: [...portfolio.transactions, ...added] }
+  return portfolio.prices === undefined
+    ? next
+    : {
+        ...next,
+        prices: reconcileManualPrices(portfolio.prices, added),
+      }
 }
 
 /** Tickers whose recorded lots disagree with the position list. */

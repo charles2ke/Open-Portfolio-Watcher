@@ -125,6 +125,28 @@ describe('App', () => {
     expect(screen.getByTestId('watchlist-empty')).toBeInTheDocument()
   })
 
+  it('clears a removed watch quote before it is added again', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    vi.stubGlobal('fetch', vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ price: 120, previousClose: 100, series: [100, 120] }),
+      })
+      .mockImplementationOnce(() => new Promise(() => {})))
+    await signInAsGuest()
+    await openPriceAlerts()
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'MSFT')
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+    await screen.findByText(/120\.00/)
+    await userEvent.click(screen.getByRole('button', { name: /Remove MSFT/ }))
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'MSFT')
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+    expect(await screen.findByTestId('ticker-MSFT')).toHaveTextContent('Loading quote')
+  })
+
   it('ignores quote results after unmount', async () => {
     writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
     writeJSON(STORAGE_KEYS.watches, [watch])

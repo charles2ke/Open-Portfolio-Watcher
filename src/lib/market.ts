@@ -85,11 +85,17 @@ interface KnownQuote {
  * known price, or the synthetic series, marked as a `fallback` so that it is
  * labelled and never triggers an alert.
  */
-export async function fetchQuote(symbol: string, seedOffset = 0): Promise<Quote> {
+export async function fetchQuote(
+  symbol: string,
+  seedOffset = 0,
+  isActive: () => boolean = () => readJSON(STORAGE_KEYS.user, null) !== null,
+): Promise<Quote> {
   const live = await fetchLiveQuote(symbol)
   if (live) {
-    const known = readJSON<Record<string, KnownQuote>>(STORAGE_KEYS.lastQuotes, {})
-    writeJSON(STORAGE_KEYS.lastQuotes, { ...known, [live.symbol]: { quote: live, at: Date.now() } })
+    if (isActive()) {
+      const known = readJSON<Record<string, KnownQuote>>(STORAGE_KEYS.lastQuotes, {})
+      writeJSON(STORAGE_KEYS.lastQuotes, { ...known, [live.symbol]: { quote: live, at: Date.now() } })
+    }
     return live
   }
   const synthetic = syntheticQuote(symbol, seedOffset)

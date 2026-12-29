@@ -79,6 +79,7 @@ export function BackupPanel({ onRestored }: { onRestored: () => void }) {
           <input
             type="file"
             accept=".json,application/json"
+            disabled={busy}
             onChange={(event) => {
               setFile(event.target.files?.[0] ?? null)
               setPending(null)

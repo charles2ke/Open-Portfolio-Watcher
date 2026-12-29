@@ -30,6 +30,13 @@ describe('xirr', () => {
     expect(xirr([{ date: '2025-01-01', amount: 1 }])).toBeNull()
     expect(xirr([{ date: '2025-01-01', amount: -1 }])).toBeNull()
     expect(xirr([{ date: '2025-01-01', amount: -1 }, { date: '2025-01-01', amount: 5 }])).toBeNull()
+    expect(xirr([{ date: '2025-01-01', amount: -1 }, { date: '2025-01-01', amount: 1 }])).toBeNull()
+    expect(xirr([
+      { date: '2025-01-01', amount: 420 },
+      { date: '2025-06-01', amount: -224 },
+      { date: '2026-01-01', amount: 211 },
+      { date: '2027-01-01', amount: 319 },
+    ])).toBeNull()
   })
 })
 
@@ -108,6 +115,70 @@ describe('measurePerformance', () => {
     expect(measure(today)).toMatchObject({ gain: 0, modifiedDietz: null })
     const gifted = { ...recordTransactions(account(), [tx({ price: 0 })]), prices: priced(100) }
     expect(measure(gifted)).toMatchObject({ gain: 1000, moneyWeighted: null, modifiedDietz: null })
+  })
+
+  it('ignores transactions after the valuation date', () => {
+    const future = tx({ date: '2027-01-01', quantity: 10, price: 100 })
+    const historical = tx({ date: '2025-01-01', quantity: 10, price: 100 })
+    const portfolio = {
+      ...account({ positions: [{ ticker: 'ACME', quantity: 10 }], transactions: [historical, future] }),
+      prices: priced(110),
+    }
+    const result = measure(portfolio, '2026-01-01')
+    expect(result).toMatchObject({ start: '2025-01-01', endValue: null, gain: null, timeWeighted: null, moneyWeighted: null, modifiedDietz: null })
+    expect(result.reasons.join(' ')).toContain('dated after')
+  })
+
+  it('does not withhold investment performance for a future deposit', () => {
+    const purchase = tx({ date: '2025-01-01', quantity: 10, price: 100 })
+    const deposit = tx({ date: '2027-01-01', ticker: '', type: 'deposit', quantity: 1, price: 500 })
+    const portfolio = { ...account({ positions: [{ ticker: 'ACME', quantity: 10 }], transactions: [purchase, deposit] }), prices: priced(110) }
+    expect(measure(portfolio, '2026-01-01')).toMatchObject({ endValue: 1100, gain: 100 })
+  })
+
+  it('does not set an investment start for cash-only activity', () => {
+    const deposit = tx({ ticker: '', type: 'deposit', quantity: 1, price: 500 })
+    expect(measure(account({ transactions: [deposit] }))).toMatchObject({ start: null, startValue: 0 })
+  })
+
+  it('ignores a leading deposit when selecting the first investment date', () => {
+    const deposit = tx({ ticker: '', date: '2024-12-01', type: 'deposit', quantity: 1, price: 500 })
+    const purchase = tx({ date: '2025-01-01', quantity: 10, price: 100 })
+    const portfolio = { ...account({ transactions: [deposit, purchase] }), prices: priced(110) }
+    expect(measure(portfolio).start).toBe('2025-01-01')
+  })
+
+  it('preserves transaction-first start behavior when opening holdings exist', () => {
+    const purchase = tx({ date: '2025-01-02', quantity: 1, price: 100 })
+    const portfolio = account({
+      openings: [{ ticker: 'ARCL', quantity: 1 }],
+      transactions: [purchase],
+    })
+    expect(measure(portfolio, AS_OF).start).toBe('2025-01-02')
+  })
+
+  it('uses the first available sample close for openings without transactions', () => {
+    const portfolio = account({
+      openings: [{ ticker: 'ARCL', quantity: 1 }],
+      positions: [{ ticker: 'ARCL', quantity: 1 }],
+    })
+    expect(measure(portfolio, AS_OF).start).toBe(getCompany('ARCL')!.prices[0].date)
+  })
+
+  it('has no start date for unpriced openings without transactions', () => {
+    const portfolio = account({
+      openings: [{ ticker: 'UNKNOWN', quantity: 1 }],
+      positions: [{ ticker: 'UNKNOWN', quantity: 1 }],
+    })
+    expect(measure(portfolio, AS_OF).start).toBeNull()
+  })
+
+  it('withholds results when a sale has no acquisition history', () => {
+    const sold = tx({ type: 'sell', quantity: 10, price: 100 })
+    const portfolio = { ...account({ transactions: [sold] }), prices: priced(100) }
+    const result = measure(portfolio)
+    expect(result).toMatchObject({ gain: null, timeWeighted: null, moneyWeighted: null, modifiedDietz: null })
+    expect(result.reasons.join(' ')).toContain('no acquisition history')
   })
 })
 

@@ -104,6 +104,17 @@ describe('price targets', () => {
     expect(buildAlertPayload(alert, 'now')).not.toHaveProperty('target')
   })
 
+  it('marks assumed target currencies instead of reporting them', () => {
+    const crossing: TriggeredAlert = {
+      ...alert,
+      threshold: 100,
+      target: { price: 99, currency: '', currencyAssumed: true },
+    }
+    expect(buildAlertPayload(crossing, 'now')).toMatchObject({
+      target: { price: 99, currency: '', currencyAssumed: true },
+    })
+  })
+
   it('lists every key a watch can trigger', () => {
     const watch = {
       id: '1', symbol: 'MSFT', dipPercent: 5, risePercent: 6, email: '', phone: '', channels: [], targetBelow: 90, targetAbove: 110,

@@ -101,6 +101,27 @@ describe('previewImport', () => {
     expect(preview(csv, 'generic', once)).toMatchObject({ duplicates: 1 })
   })
 
+  it('distinguishes foreign-currency fills by exchange rate in duplicate detection', () => {
+    const existing = account({
+      transactions: [{
+        id: 'old',
+        date: '2024-01-02',
+        ticker: 'ACME',
+        type: 'buy',
+        quantity: 1,
+        price: 100,
+        currency: 'EUR',
+        fxRate: 1.1,
+      }],
+    })
+    const result = preview(
+      'Date,Type,Ticker,Quantity,Price,Currency,FX Rate\n2024-01-02,Buy,ACME,1,100,EUR,1.2',
+      'generic',
+      existing,
+    )
+    expect(result.rows[0].status).toBe('new')
+  })
+
   it.each([
     ['2024-01-02,Journal,ACME,1,1', 'Unrecognised type'],
     ['02/01/2024,Buy,ACME,1,1', 'not a valid date'],
@@ -137,6 +158,68 @@ describe('previewImport', () => {
       { quantity: 4, price: 6 },
       { quantity: 1, price: 20 },
     ])
+  })
+
+  it('does not infer gross dividend income from NetAmount', () => {
+    const table = parseCsv('Date,Type,Ticker,NetAmount\n2024-01-02,Dividend,ACME,90')
+    const mapping = mappingFromPreset(IMPORT_PRESETS[0], table.headers)
+    expect(mapping.columns.amount).toBeUndefined()
+    expect(previewImport(table, mapping, account(), 'imp').rows[0]).toMatchObject({
+      status: 'error',
+      message: 'The dividend amount is missing.',
+    })
+  })
+
+  it.each(['Transfer in', 'Transfer out', 'TRANSFER_IN', 'TRANSFER_OUT', 'Stock transfer'])(
+    'rejects ambiguous Wealthfolio-style transfer type %s',
+    (activityType) => {
+      const result = preview(`Date,Activity type,Symbol,Quantity,Unit price,Amount\n2024-01-02,${activityType},ACME,10,100,1000`, 'wealthfolio')
+      expect(result.rows[0]).toMatchObject({
+        status: 'error',
+        transaction: null,
+      })
+      expect(result.rows[0].message).toContain('Unsupported transfer')
+    },
+  )
+
+  it('rejects cash rows without a usable amount', () => {
+    const result = preview(
+      'Date,Type,Ticker,Quantity,Price,Amount\n2024-01-02,Deposit,,,',
+    )
+    expect(result.rows[0]).toMatchObject({
+      status: 'error',
+      message: 'The cash amount is missing.',
+    })
+  })
+
+  it('rejects a zero-value deposit rather than importing a null cash movement', () => {
+    const result = preview(
+      'Date,Type,Ticker,Quantity,Price,Amount\n2024-01-02,Deposit,,,,0',
+    )
+    expect(result.rows[0]).toMatchObject({
+      status: 'error',
+      message: 'The cash amount must be greater than 0.',
+    })
+  })
+
+  it('rejects negative sell proceeds that do not reflect fees', () => {
+    const result = preview(
+      'Date,Type,Ticker,Quantity,Price,Amount\n2024-01-02,Sell,ACME,4,6,-24',
+    )
+    expect(result.rows[0].status).toBe('error')
+    expect(result.rows[0].message).toContain('reversal')
+  })
+
+  it('allows positive gross buy amounts and valid cash and dividend amounts without trade columns', () => {
+    const result = preview(
+      [
+        'Date,Type,Ticker,Quantity,Price,Amount',
+        '2024-01-02,Buy,ACME,1,100,100',
+        '2024-01-03,Deposit,,,,500',
+        '2024-01-04,Dividend,ACME,,,10',
+      ].join('\n'),
+    )
+    expect(result.rows.map((row) => row.status)).toEqual(['new', 'new', 'new'])
   })
 
   it('warns about sample tickers, missing rates and holdings without history', () => {

@@ -6,6 +6,12 @@ import { collectBackup, encryptBackup, MAX_BACKUP_BYTES } from '../backup'
 import { downloadText } from '../download'
 
 vi.mock('../download', () => ({ downloadText: vi.fn(() => true) }))
+const decryptBackupMock = vi.hoisted(() => vi.fn())
+vi.mock('../backup', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../backup')>()
+  decryptBackupMock.mockImplementation(actual.decryptBackup)
+  return { ...actual, decryptBackup: decryptBackupMock }
+})
 
 const PASS = 'correct horse battery'
 const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
@@ -52,4 +58,19 @@ it('opens, reviews and restores a backup', async () => {
 
   fireEvent.change(input, { target: { files: [] } })
   expect(screen.queryByRole('button', { name: 'Open backup' })).toBeNull()
+})
+
+it('disables the file picker while a backup is decrypting', async () => {
+  let finish: ((value: Record<string, unknown>) => void) | undefined
+  decryptBackupMock.mockImplementationOnce(
+    () => new Promise<Record<string, unknown>>((resolve) => { finish = resolve }),
+  )
+  render(<BackupPanel onRestored={vi.fn()} />)
+  const input = screen.getByLabelText('Backup file')
+  fireEvent.change(input, { target: { files: [new File(['{}'], 'b.json')] } })
+  fill('Backup passphrase', PASS)
+  await click('Open backup')
+  expect(input).toBeDisabled()
+  finish?.({})
+  expect(await screen.findByText(/This backup has/)).toBeInTheDocument()
 })

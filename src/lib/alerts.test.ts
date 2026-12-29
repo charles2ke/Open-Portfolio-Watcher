@@ -132,4 +132,13 @@ describe('absolute price targets', () => {
     expect(describeAlert(below)).toContain('MSFT fell to 100.00 USD (target 100)')
     expect(describeAlert(above)).toContain('MSFT rose to 125.00 USD (target 120)')
   })
+
+  it('does not report an assumed currency as vendor-reported', () => {
+    const assumed = evaluateWatches(
+      [targets],
+      { MSFT: { ...quote(0), price: 100, currencyAssumed: true } },
+    )[0]
+    expect(assumed.target).toEqual({ price: 100, currency: '', currencyAssumed: true })
+    expect(describeAlert(assumed)).not.toContain('USD')
+  })
 })

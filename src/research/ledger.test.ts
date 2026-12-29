@@ -69,6 +69,45 @@ describe('tax report', () => {
     expect(report.issues).toEqual([])
   })
 
+  it('allocates per-lot rounding without changing the sale total', () => {
+    const threeLots = recordTransactions(account(), [
+      tx({ id: 'b1', date: '2023-01-01', quantity: 1, price: 0 }),
+      tx({ id: 'b2', date: '2023-01-02', quantity: 1, price: 0 }),
+      tx({ id: 'b3', date: '2023-01-03', quantity: 1, price: 0 }),
+      tx({ id: 's1', date: '2024-01-01', type: 'sell', quantity: 3, price: 1 / 3 }),
+    ])
+    const report = buildTaxReport(threeLots, 'fifo')
+    expect(report.realised.map((entry) => entry.proceeds)).toEqual([0.33, 0.34, 0.33])
+    expect(report.totals.proceeds).toBe(1)
+  })
+
+  it('uses rounded cumulative proceeds for many small lots', () => {
+    const buys = Array.from({ length: 10 }, (_, index) =>
+      tx({ id: `b${index}`, date: `2023-01-${String(index + 1).padStart(2, '0')}`, quantity: 1, price: 0.005 }),
+    )
+    const portfolio = recordTransactions(account(), [
+      ...buys,
+      tx({ id: 's1', date: '2024-01-01', type: 'sell', quantity: 10, price: 0.005 }),
+    ])
+    const report = buildTaxReport(portfolio, 'fifo')
+    expect(report.realised.map((entry) => entry.proceeds)).toEqual([
+      0.01, 0, 0.01, 0, 0.01, 0, 0.01, 0, 0.01, 0,
+    ])
+    expect(report.realised.every((entry) => (entry.proceeds ?? 0) >= 0)).toBe(true)
+    expect(report.totals.proceeds).toBe(0.05)
+  })
+
+  it('preserves a two-lot sale total after a fee', () => {
+    const portfolio = recordTransactions(account(), [
+      tx({ id: 'b1', date: '2023-01-01', quantity: 1, price: 1 }),
+      tx({ id: 'b2', date: '2023-01-02', quantity: 1, price: 1 }),
+      tx({ id: 's1', date: '2024-01-01', type: 'sell', quantity: 2, price: 1, fee: 0.01 }),
+    ])
+    const report = buildTaxReport(portfolio, 'fifo')
+    expect(report.realised.map((entry) => entry.proceeds)).toEqual([1, 0.99])
+    expect(report.totals.proceeds).toBe(1.99)
+  })
+
   it('matches hand-computed average-cost gains', () => {
     const report = buildTaxReport(portfolio, 'average')
     expect(report.realised).toHaveLength(1)
@@ -181,6 +220,127 @@ describe('corporate actions', () => {
 })
 
 describe('recordTransactions', () => {
+  it('reconciles a manual price only for a newly added split', () => {
+    const preAction = account({
+      positions: [{ ticker: 'ACME', quantity: 10 }],
+      prices: { ACME: { price: 100, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
+    const split = recordTransactions(preAction, [
+      tx({ date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
+    ])
+    expect(split.prices?.ACME.price).toBe(50)
+
+    const postAction = account({
+      positions: [{ ticker: 'ACME', quantity: 20 }],
+      prices: { ACME: { price: 100, currency: 'USD', asOf: '2024-02-01', source: 'Entered by you' } },
+    })
+    const laterSplit = recordTransactions(postAction, [
+      tx({ date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
+    ])
+    expect(laterSplit.prices?.ACME.price).toBe(100)
+  })
+
+  it('migrates manual prices for ticker changes and mergers', () => {
+    const start = account({
+      positions: [{ ticker: 'OLD', quantity: 10 }, { ticker: 'TARGET', quantity: 2 }],
+      prices: {
+        OLD: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+        TARGET: { price: 999, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+      },
+    })
+    const renamed = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'OLD', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'NEW' }),
+    ])
+    expect(renamed.prices?.OLD).toBeUndefined()
+    expect(renamed.prices?.NEW).toMatchObject({ price: 80, asOf: '2023-12-31' })
+
+    const merged = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'OLD', type: 'merger', quantity: 0, price: 0, ratio: 0.5, newTicker: 'TARGET' }),
+    ])
+    expect(merged.prices?.OLD).toBeUndefined()
+    expect(merged.prices?.TARGET.price).toBe(999)
+  })
+
+  it('scales valid merger prices and conservatively removes invalid merger prices', () => {
+    const start = account({
+      positions: [{ ticker: 'OLD', quantity: 10 }],
+      prices: { OLD: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
+    const scaled = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'OLD', type: 'merger', quantity: 0, price: 0, ratio: 0.25, newTicker: 'NEW' }),
+    ])
+    expect(scaled.prices?.NEW).toMatchObject({ price: 320, asOf: '2023-12-31' })
+    expect(scaled.prices?.OLD).toBeUndefined()
+
+    const invalid = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'OLD', type: 'merger', quantity: 0, price: 0, ratio: 0, newTicker: 'NEW' }),
+    ])
+    expect(invalid.prices).toBeUndefined()
+  })
+
+  it('leaves unrelated and post-action manual prices unchanged', () => {
+    const start = account({
+      positions: [{ ticker: 'ACME', quantity: 10 }],
+      prices: {
+        ACME: { price: 100, currency: 'USD', asOf: '2024-02-01', source: 'Entered by you' },
+        OTHER: { price: 50, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+      },
+    })
+    const buy = recordTransactions(start, [tx({ date: '2024-01-01', quantity: 1, price: 100 })])
+    expect(buy.prices).toEqual(start.prices)
+
+    const split = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'ACME', type: 'split', quantity: 0, price: 0, ratio: 0 }),
+    ])
+    expect(split.prices).toEqual(start.prices)
+  })
+
+  it('handles missing corporate-action price inputs without inventing a migration', () => {
+    const start = account({
+      positions: [{ ticker: 'ACME', quantity: 10 }],
+      prices: { ACME: { price: 100, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
+    const missingRatio = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'ACME', type: 'split', quantity: 0, price: 0 }),
+    ])
+    expect(missingRatio.prices).toEqual(start.prices)
+
+    const missingTarget = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'ACME', type: 'merger', quantity: 0, price: 0, ratio: 1 }),
+    ])
+    expect(missingTarget.prices).toBeUndefined()
+
+    const missingMergerRatio = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'ACME', type: 'merger', quantity: 0, price: 0, newTicker: 'NEW' }),
+    ])
+    expect(missingMergerRatio.prices).toBeUndefined()
+
+    const missingTickerTarget = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'ACME', type: 'ticker-change', quantity: 0, price: 0 }),
+    ])
+    expect(missingTickerTarget.prices).toBeUndefined()
+
+    const missingOldPrice = account({
+      positions: [{ ticker: 'ACME', quantity: 10 }],
+      prices: { OTHER: { price: 50, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
+    const unrelatedAction = recordTransactions(missingOldPrice, [
+      tx({ date: '2024-01-01', ticker: 'ACME', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'NEW' }),
+    ])
+    expect(unrelatedAction.prices).toEqual(missingOldPrice.prices)
+  })
+
+  it('conservatively invalidates an old manual price for a newly added spin-off', () => {
+    const start = account({
+      positions: [{ ticker: 'PAR', quantity: 10 }],
+      prices: { PAR: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
+    const next = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'PAR', type: 'spin-off', quantity: 0, price: 0, ratio: 0.5, newTicker: 'SPN', costShare: 0.2 }),
+    ])
+    expect(next.prices?.PAR).toBeUndefined()
+  })
+
   it('applies an earlier recorded split to trades imported later', () => {
     const first = recordTransactions(account(), [
       tx({ date: '2022-01-01' }),

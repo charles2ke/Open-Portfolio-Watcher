@@ -85,8 +85,22 @@ it('ignores a result that arrives after leaving the page', async () => {
   let finish: (value: ProviderCompany) => void = () => {}
   vi.mocked(loadProviderCompany).mockReturnValue(new Promise((resolve) => (finish = resolve)))
   const { unmount } = render(<ProviderCompanyView symbol="REAL" source={source} />)
+  const call = vi.mocked(loadProviderCompany).mock.calls[0]
+  const signal = call[3] as AbortSignal
   unmount()
+  expect(signal.aborted).toBe(true)
   finish(company)
+  await Promise.resolve()
+  expect(screen.queryByText('Real Corp (REAL)')).toBeNull()
+})
+
+it('handles an aborted lookup when leaving the page', async () => {
+  let rejectLookup: (reason: unknown) => void = () => {}
+  vi.mocked(loadProviderCompany).mockReturnValue(new Promise((_resolve, reject) => { rejectLookup = reject }))
+  const { unmount } = render(<ProviderCompanyView symbol="REAL" source={source} />)
+  unmount()
+  rejectLookup(new DOMException('Aborted', 'AbortError'))
+  await Promise.resolve()
   await Promise.resolve()
   expect(screen.queryByText('Real Corp (REAL)')).toBeNull()
 })

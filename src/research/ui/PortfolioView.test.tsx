@@ -75,6 +75,32 @@ describe('PortfolioView', () => {
     expect(screen.getByText('Benchmark expected return').parentElement).toHaveTextContent(NOT_AVAILABLE)
   })
 
+  it('withholds total value when a holding requires unavailable FX conversion', () => {
+    renderView({ positions: [{ ticker: 'VLGR', quantity: 10 }] })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent(NOT_AVAILABLE)
+  })
+
+  it('offers removal for every unknown or manually priced omitted holding', async () => {
+    const { onChangePortfolio } = renderView({
+      positions: [
+        { ticker: 'REAL', quantity: 2 },
+        { ticker: 'OTHR', quantity: 3 },
+      ],
+      prices: {
+        OTHR: { price: 50, currency: 'USD', asOf: '2026-09-18', source: 'Test' },
+      },
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Remove REAL' }))
+    expect((onChangePortfolio.mock.calls[0][0] as Portfolio).positions).toEqual([
+      { ticker: 'OTHR', quantity: 3 },
+    ])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove OTHR' }))
+    expect((onChangePortfolio.mock.calls[1][0] as Portfolio).positions).toEqual([
+      { ticker: 'REAL', quantity: 2 },
+    ])
+  })
+
   it('saves a risk report', async () => {
     const { onSaveReport } = renderView()
     await userEvent.click(screen.getByRole('button', { name: 'Save risk report' }))

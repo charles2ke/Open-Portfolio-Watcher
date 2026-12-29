@@ -20,7 +20,7 @@ export interface AlertPayload {
   message: string
   sentAt: string
   /** Present only for absolute price targets; `threshold` is then a price. */
-  target?: { price: number; currency: string }
+  target?: { price: number; currency: string; currencyAssumed?: boolean }
 }
 
 export interface NotifierConfig {

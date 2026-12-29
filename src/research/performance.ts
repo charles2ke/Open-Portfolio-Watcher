@@ -51,6 +51,8 @@ function days(from: string, to: string): number {
 /** Annualised internal rate of return as a decimal, or `null` without a solution. */
 export function xirr(flows: CashFlow[]): number | null {
   if (!flows.some((flow) => flow.amount > 0) || !flows.some((flow) => flow.amount < 0)) return null
+  const distinctDates = new Set(flows.map((flow) => flow.date))
+  if (distinctDates.size < 2) return null
   const start = flows.reduce((first, flow) => (flow.date < first ? flow.date : first), flows[0].date)
   const value = (rate: number) =>
     flows.reduce((sum, flow) => sum + flow.amount / (1 + rate) ** (days(start, flow.date) / 365), 0)
@@ -122,7 +124,12 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
     (entry) => !isCorporateAction(entry.type) && entry.type !== 'deposit' && entry.type !== 'withdrawal',
   )
   const firstClose = openings.length > 0 ? getCompany(openings[0].ticker)?.prices[0]?.date : undefined
-  const start = transactions[0]?.date ?? firstClose ?? null
+  const start = openings.length > 0
+    ? transactions[0]?.date ?? firstClose ?? null
+    : activity[0]?.date ?? null
+  const hasFutureActivity = portfolio.transactions.some(
+    (entry) => entry.date > end && (entry.type === 'buy' || entry.type === 'sell' || isCorporateAction(entry.type)),
+  )
 
   const priceNow = (ticker: string) => {
     const price = holdingPrice(portfolio, ticker)
@@ -130,7 +137,11 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
     if (converted === null) reasons.push(`${ticker} has no current price in ${base}.`)
     return converted
   }
-  const rawEnd = valueOf(portfolio.positions, priceNow)
+  const replayedAtEnd = replayLedger(transactions, { method: 'fifo', base, openings })
+  const rawEnd = hasFutureActivity ? null : valueOf(portfolio.positions, priceNow)
+  if (hasFutureActivity) {
+    reasons.push(`Transactions dated after ${end} are excluded; performance is not available until the valuation date catches up.`)
+  }
   const flows: CashFlow[] = []
   let unknownFlow = false
   for (const entry of activity) {
@@ -169,12 +180,24 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
     reasons.push('No transactions or priced holdings are recorded yet.')
     return result
   }
-  const { lots } = replayLedger(portfolio.transactions, { method: 'fifo', base, openings })
+  const { lots } = replayedAtEnd
+  const missingAcquisition = replayedAtEnd.issues.some((issue) =>
+    issue.includes('more shares were sold than the history shows as bought'),
+  )
+  if (missingAcquisition) {
+    reasons.push('The sale includes shares with no acquisition history; gain and returns are not available.')
+  }
   const edited = unreconciledTickers(portfolio, lots)
   if (edited.length > 0) {
     reasons.push(`The positions of ${edited.join(', ')} do not match the recorded transactions.`)
   }
-  if (rawEnd === null || startValue === null || unknownFlow || edited.length > 0) return result
+  if (
+    rawEnd === null
+    || startValue === null
+    || unknownFlow
+    || missingAcquisition
+    || edited.length > 0
+  ) return result
 
   result.gain = roundTo(rawEnd + withdrawn - invested - startValue)
   const all = startValue > 0 ? [{ date: start, amount: -startValue }, ...flows] : flows

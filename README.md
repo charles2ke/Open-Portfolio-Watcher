@@ -265,7 +265,8 @@ The browser POSTs a JSON body to `VITE_ALERT_WEBHOOK_URL`:
 ```
 
 Absolute price targets add `"target": { "price", "currency" }` with the current price; `threshold` is then the
-target price instead of a percentage.
+target price instead of a percentage. When the provider does not report a currency, `currency` is an empty
+string and `currencyAssumed: true` is included so the payload does not present a default as reported.
 
 Point it at a small serverless function that forwards the payload to your providers (for example
 SendGrid for email and Twilio for SMS and WhatsApp). Because this is a static site, provider

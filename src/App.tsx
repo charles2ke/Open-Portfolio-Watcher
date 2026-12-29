@@ -48,7 +48,9 @@ export default function App() {
   useEffect(() => {
     if (!user || watches.length === 0) return
     let cancelled = false
-    void Promise.all(watches.map((watch) => fetchQuote(watch.symbol, tick))).then((results) => {
+    const startedIn = session.current
+    const isActive = () => session.current === startedIn && loadUser() !== null
+    void Promise.all(watches.map((watch) => fetchQuote(watch.symbol, tick, isActive))).then((results) => {
       if (cancelled) return
       setQuotes((current) => {
         const next = { ...current }
@@ -101,11 +103,17 @@ export default function App() {
 
   const handleRemove = useCallback(
     (id: string) => {
-      for (const watch of watches.filter((entry) => entry.id === id)) {
+      const removed = watches.filter((entry) => entry.id === id)
+      for (const watch of removed) {
         alertState.current = forgetWatch(loadAlertState(alertState.current), watch)
         saveAlertState(alertState.current)
       }
       setWatches((current) => removeWatch(current, id))
+      setQuotes((current) => {
+        const next = { ...current }
+        for (const watch of removed) delete next[watch.symbol]
+        return next
+      })
     },
     [watches],
   )

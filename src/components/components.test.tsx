@@ -205,6 +205,18 @@ describe('TickerCard', () => {
 })
 
 describe('WatchForm alert options', () => {
+  it('accepts fractional targets entered with a leading zero', async () => {
+    const onAdd = vi.fn()
+    render(<WatchForm watches={[]} onAdd={onAdd} />)
+    await userEvent.type(screen.getByLabelText(/ticker symbol/i), 'MSFT')
+    await userEvent.type(screen.getByLabelText(/email address/i), 'me@example.com')
+    await userEvent.click(screen.getByText('Price targets, cooldown and quiet hours'))
+    await userEvent.type(screen.getByLabelText(/price at or below/i), '0.5')
+    await userEvent.type(screen.getByLabelText(/price at or above/i), '0.6')
+    await userEvent.click(screen.getByRole('button', { name: /add/i }))
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ targetBelow: 0.5, targetAbove: 0.6 }))
+  })
+
   it('submits price targets, cooldown and quiet hours', () => {
     const onAdd = vi.fn()
     render(<WatchForm watches={[]} onAdd={onAdd} />)

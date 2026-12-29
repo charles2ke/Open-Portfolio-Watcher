@@ -35,7 +35,7 @@ function countText(count: number): string {
 export function ImportPanel({ portfolio, onImport }: Props) {
   const [table, setTable] = useState<CsvTable | null>(null)
   const [mapping, setMapping] = useState<ImportMapping>({ columns: {}, dateFormat: 'ymd', decimal: '.' })
-  const [presetId, setPresetId] = useState(IMPORT_PRESETS[0].id)
+  const [preset, setPreset] = useState(IMPORT_PRESETS[0])
   const [target, setTarget] = useState('current')
   const [name, setName] = useState('')
   const [currency, setCurrency] = useState('USD')
@@ -58,7 +58,9 @@ export function ImportPanel({ portfolio, onImport }: Props) {
     }
     const remembered = loadImportMappings()[portfolio.id]
     setMapping(
-      mappingFits(remembered, next.headers) ? remembered : mappingFromPreset(IMPORT_PRESETS[0], next.headers),
+      mappingFits(remembered, next.headers)
+        ? remembered
+        : mappingFromPreset(preset, next.headers),
     )
     setTable(next)
   }
@@ -120,11 +122,11 @@ export function ImportPanel({ portfolio, onImport }: Props) {
           <div className="filters">
             <SelectField
               label="File layout"
-              value={presetId}
+              value={preset.id}
               onChange={(id) => {
-                setPresetId(id)
-                for (const preset of IMPORT_PRESETS.filter((entry) => entry.id === id)) {
-                  setMapping(mappingFromPreset(preset, table.headers))
+                for (const selected of IMPORT_PRESETS.filter((entry) => entry.id === id)) {
+                  setPreset(selected)
+                  setMapping(mappingFromPreset(selected, table.headers))
                 }
               }}
               options={IMPORT_PRESETS.map((entry) => ({ value: entry.id, label: entry.label }))}

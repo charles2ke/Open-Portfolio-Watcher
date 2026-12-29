@@ -2,6 +2,7 @@ import { STORAGE_KEYS } from '../lib/storage'
 import { isValidSymbol } from '../lib/market'
 import { IMPORT_FIELDS } from './csvImport'
 import { TRANSACTION_LABELS, validateTransaction } from './ledger'
+import { METRICS } from './screener'
 import { RESEARCH_KEYS } from './store'
 import type { Transaction } from './types'
 
@@ -55,6 +56,18 @@ function list(check: Check): Check {
 }
 
 const isPosition = shape({ ticker: isSymbol, quantity: isNumber })
+const isScalar: Check = (value) => value === null || isText(value) || isNumber(value)
+const isRanges: Check = (value) =>
+  isRecord(value) && Object.entries(value).every(([key, range]) =>
+    METRICS.some((metric) => metric.key === key) &&
+    shape({ min: optional(isNumber), max: optional(isNumber) })(range),
+  )
+const isCriteria = shape({
+  sectors: optional(list(isText)),
+  industries: optional(list(isText)),
+  countries: optional(list(isText)),
+  ranges: optional(isRanges),
+})
 
 const isTransaction: Check = (value) =>
   shape({
@@ -97,11 +110,41 @@ const CHECKS: Record<string, Check> = {
   ),
   [RESEARCH_KEYS.watchlists]: list(shape({ id: isText, name: isText, tickers: list(isText) })),
   [RESEARCH_KEYS.reports]: list(
-    shape({ id: isText, title: isText, createdAt: isText, assumptions: isRecord, snapshot: isRecord, sources: list(isRecord) }),
+    shape({
+      id: isText,
+      title: isText,
+      module: isText,
+      ticker: (value) => value === null || isText(value),
+      createdAt: isText,
+      assumptions: mapOf(isScalar),
+      snapshot: mapOf(isScalar),
+      sources: list(shape({
+        provider: isText,
+        source: isText,
+        asOf: isText,
+        retrievedAt: isText,
+        currency: isText,
+      })),
+      modelVersion: isText,
+      calculationVersion: isText,
+    }),
   ),
-  [RESEARCH_KEYS.screens]: list(shape({ id: isText, name: isText })),
+  [RESEARCH_KEYS.screens]: list(shape({
+    id: isText,
+    name: isText,
+    criteria: isCriteria,
+    createdAt: isText,
+  })),
   [RESEARCH_KEYS.rules]: list(shape({ id: isText, type: isText, threshold: isNumber })),
-  [RESEARCH_KEYS.profile]: shape({ investmentAmount: isNumber, riskTolerance: isText, accountType: isText }),
+  [RESEARCH_KEYS.profile]: shape({
+    investmentAmount: isNumber,
+    horizonYears: isNumber,
+    riskTolerance: oneOf('conservative', 'balanced', 'growth', 'aggressive'),
+    incomeNeedPercent: isNumber,
+    liquidityReservePercent: isNumber,
+    accountType: oneOf('taxable', 'tax-deferred', 'tax-free'),
+    monthlyContribution: isNumber,
+  }),
   [RESEARCH_KEYS.importMappings]: mapOf(
     shape({
       columns: shape(Object.fromEntries(IMPORT_FIELDS.map((field) => [field.id, optional(isText)]))),
@@ -230,21 +273,40 @@ export async function decryptBackup(text: string, passphrase: string): Promise<B
 
 /**
  * Replaces the stored user data with the backup. Keys the backup does not have
- * are cleared so the result matches the exported state; if storage fails midway
- * the previous data is put back.
+ * are cleared so the result matches the exported state. If storage fails midway,
+ * rollback is attempted and any rollback failure is reported.
  */
 export function restoreBackup(data: BackupData): void {
   const keys = Object.keys(CHECKS)
-  const previous = keys.map((key) => [key, globalThis.localStorage.getItem(key)] as const)
+  const changes = keys.map((key) => {
+    const previous = globalThis.localStorage.getItem(key)
+    const next = Object.hasOwn(data, key) ? JSON.stringify(data[key]) : null
+    if (next === undefined) throw new Error('The backup contents are not valid.')
+    return { key, previous, next }
+  }).filter(({ previous, next }) => previous !== next)
+  const ordered = [...changes.filter(({ next }) => next !== null), ...changes.filter(({ next }) => next === null)]
+  const written: typeof changes = []
   const write = (key: string, value: string | null) => {
     if (value === null) globalThis.localStorage.removeItem(key)
     else globalThis.localStorage.setItem(key, value)
   }
   try {
-    for (const key of keys) write(key, key in data ? JSON.stringify(data[key]) : null)
+    for (const change of ordered) {
+      write(change.key, change.next)
+      written.push(change)
+    }
   } catch {
-    for (const key of keys) globalThis.localStorage.removeItem(key)
-    for (const [key, value] of previous) write(key, value)
+    let rollbackFailed = false
+    for (const { key, previous } of written.reverse()) {
+      try {
+        write(key, previous)
+      } catch {
+        rollbackFailed = true
+      }
+    }
+    if (rollbackFailed) {
+      throw new Error('The browser could not store the backup, and rollback failed. Your data may have changed.')
+    }
     throw new Error('The browser could not store the backup. Your existing data is unchanged.')
   }
 }

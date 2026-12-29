@@ -42,9 +42,9 @@ export interface ImportMapping {
 export const IMPORT_FIELDS: { id: ImportField; label: string; required: boolean }[] = [
   { id: 'date', label: 'Date', required: true },
   { id: 'type', label: 'Type', required: true },
-  { id: 'ticker', label: 'Ticker', required: true },
-  { id: 'quantity', label: 'Quantity', required: true },
-  { id: 'price', label: 'Price', required: true },
+  { id: 'ticker', label: 'Ticker', required: false },
+  { id: 'quantity', label: 'Quantity', required: false },
+  { id: 'price', label: 'Price', required: false },
   { id: 'amount', label: 'Total amount (dividends and cash)', required: false },
   { id: 'fee', label: 'Fee or tax withheld', required: false },
   { id: 'currency', label: 'Currency', required: false },
@@ -67,7 +67,7 @@ const GENERIC_COLUMNS: Record<ImportField, string[]> = {
   ticker: ['ticker', 'symbol', 'code', 'instrument'],
   quantity: ['quantity', 'shares', 'units', 'qty'],
   price: ['price', 'unitprice', 'shareprice', 'pricepershare'],
-  amount: ['amount', 'total', 'netamount', 'value'],
+  amount: ['amount', 'total', 'value'],
   fee: ['fee', 'fees', 'commission', 'feescomm'],
   currency: ['currency', 'tradecurrency'],
   fxRate: ['fxrate', 'exchangerate'],
@@ -270,7 +270,12 @@ function readRow(
     const column = mapping.columns[field]
     return column === undefined ? '' : (row.cells[headers.indexOf(column)] ?? '')
   }
-  const type = parseType(text('type'))
+  const rawType = text('type')
+  const normalizedType = rawType.trim().toLowerCase().replaceAll('_', ' ')
+  if (/\btransfer\b/i.test(normalizedType)) {
+    return { error: 'Unsupported transfer. Ambiguous cash or asset movement.' }
+  }
+  const type = parseType(rawType)
   if (!type) return { error: `Unrecognised type “${text('type')}”.` }
   const date = parseDate(text('date'), mapping.dateFormat)
   if (!date) return { error: `“${text('date')}” is not a valid date in the selected format.` }
@@ -290,6 +295,8 @@ function readRow(
   if (!isTrade && numbers.amount !== undefined) {
     quantity = 1
     price = numbers.amount
+  } else if (isCash && numbers.amount === undefined && numbers.price === undefined && numbers.quantity === undefined) {
+    return { error: 'The cash amount is missing.' }
   } else if (isCash && numbers.price === undefined) {
     price = quantity
     quantity = 1
@@ -305,6 +312,14 @@ function readRow(
   }
   if (!isCorporateAction(type) && (quantity < 0 || price < 0)) {
     return { error: 'The negative value looks like a reversal. Remove this row and the one it cancels from the file.' }
+  }
+  if (isCash && price <= 0) return { error: 'The cash amount must be greater than 0.' }
+  if (isTrade && numbers.amount !== undefined) {
+    const gross = quantity * price
+    const fee = numbers.fee ?? 0
+    if (type === 'sell' && numbers.amount < 0 && gross - fee >= 0) {
+      return { error: 'The sell amount looks like a reversal. Use positive net proceeds or a negative amount only when fees exceed the sale value.' }
+    }
   }
   const transaction: Transaction = {
     id,
@@ -337,6 +352,7 @@ function fingerprint(transaction: Transaction, base: string): string {
     transaction.price,
     transaction.fee ?? 0,
     transactionCurrency(transaction, base),
+    transactionRate(transaction, base),
     transaction.ratio ?? null,
     transaction.newTicker ?? null,
   ])

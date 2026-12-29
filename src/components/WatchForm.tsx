@@ -221,7 +221,7 @@ export function WatchForm({ watches, onAdd }: Props) {
               min="0"
               step="any"
               value={draft.targetBelow ?? ''}
-              onChange={(event) => update('targetBelow', Number(event.target.value) || undefined)}
+              onChange={(event) => update('targetBelow', event.target.value === '' ? undefined : Number(event.target.value))}
             />
           </label>
           <label className="field">
@@ -232,7 +232,7 @@ export function WatchForm({ watches, onAdd }: Props) {
               min="0"
               step="any"
               value={draft.targetAbove ?? ''}
-              onChange={(event) => update('targetAbove', Number(event.target.value) || undefined)}
+              onChange={(event) => update('targetAbove', event.target.value === '' ? undefined : Number(event.target.value))}
             />
           </label>
         </div>

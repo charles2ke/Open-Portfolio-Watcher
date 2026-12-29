@@ -260,8 +260,22 @@ export const REQUEST_GAP_MS = 1_200
 
 type Cache = Record<string, { savedAt: number; company: ProviderCompany }>
 
-function wait(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds))
+function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  if (milliseconds <= 0) {
+    return Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, milliseconds)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 /** The provider reports limits and bad keys as a message inside a 200 response. */
@@ -269,11 +283,14 @@ async function loadDataset(
   source: FundamentalsSource,
   dataset: Dataset,
   symbol: string,
+  signal?: AbortSignal,
 ): Promise<{ payload: Report } | { problem: string }> {
   const label = DATASET_LABELS[dataset]
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   try {
     const response = await fetch(
       `https://www.alphavantage.co/query?function=${dataset}&symbol=${encodeURIComponent(symbol)}&apikey=${encodeURIComponent(source.apiKey)}`,
+      { signal },
     )
     if (!response.ok) return { problem: `${label}: the provider answered with status ${response.status}.` }
     const payload = record(await response.json())
@@ -284,9 +301,34 @@ async function loadDataset(
       return { problem: `${label}: the provider has no data for ${symbol}.` }
     }
     return { payload }
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error
     return { problem: `${label}: the provider could not be reached.` }
   }
+}
+
+interface ProviderRequestState {
+  tail: Promise<void>
+  nextAt: number
+}
+
+const providerRequestStates = new Map<string, ProviderRequestState>()
+
+/** Serializes starts so overlapping lookups cannot reset or bypass provider spacing. */
+async function waitForProviderTurn(
+  source: FundamentalsSource,
+  gap: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const key = source.provider
+  const state = providerRequestStates.get(key) ?? { tail: Promise.resolve(), nextAt: 0 }
+  const turn = state.tail.then(async () => {
+    await wait(Math.max(0, state.nextAt - Date.now()), signal)
+    state.nextAt = Date.now() + gap
+  })
+  state.tail = turn.catch(() => {})
+  providerRequestStates.set(key, state)
+  await turn
 }
 
 /** Loads one company, one request at a time. Complete results are cached for a day. */
@@ -294,20 +336,24 @@ export async function loadProviderCompany(
   source: FundamentalsSource,
   symbol: string,
   gap = REQUEST_GAP_MS,
+  signal?: AbortSignal,
 ): Promise<ProviderCompany> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   const cache = record(readJSON<unknown>(CACHE_KEY, {})) as Cache | null
   const cached = cache?.[symbol]
   if (cached && Date.now() - cached.savedAt < CACHE_MS) return cached.company
 
   const payloads: Partial<Record<Dataset, Report>> = {}
   const problems: string[] = []
-  for (const [index, dataset] of DATASETS.entries()) {
-    if (index > 0) await wait(gap)
-    const result = await loadDataset(source, dataset, symbol)
+  for (const dataset of DATASETS) {
+    await waitForProviderTurn(source, gap, signal)
+    const result = await loadDataset(source, dataset, symbol, signal)
     if ('payload' in result) payloads[dataset] = result.payload
     else problems.push(result.problem)
   }
   const company = parseAlphaVantageCompany(symbol, payloads, problems, new Date().toISOString())
-  if (problems.length === 0) writeJSON(CACHE_KEY, { ...cache, [symbol]: { savedAt: Date.now(), company } })
+  if (problems.length === 0 && !signal?.aborted) {
+    writeJSON(CACHE_KEY, { ...cache, [symbol]: { savedAt: Date.now(), company } })
+  }
   return company
 }

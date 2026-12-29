@@ -30,7 +30,10 @@ describe('incomeCalendar', () => {
 })
 
 describe('previewTrade', () => {
-  const portfolio = defaultPortfolio()
+  const portfolio = {
+    ...defaultPortfolio(),
+    positions: defaultPortfolio().positions.filter((position) => position.ticker !== 'VLGR'),
+  }
 
   it('shows the effect of a purchase without changing the total value', () => {
     const result = previewTrade(portfolio, { ticker: 'arcl', side: 'buy', quantity: 10 })
@@ -44,6 +47,23 @@ describe('previewTrade', () => {
     const sold = previewTrade(portfolio, { ticker: 'ARCL', side: 'sell', quantity: 320 })
     expect(sold).toMatchObject({ after: { positionWeight: 0 } })
     expect(previewTrade(portfolio, { ticker: 'CNVX', side: 'buy', quantity: 1 })).toMatchObject({ before: { positionWeight: 0 } })
+  })
+
+  it('rejects a trade whose currency differs from the account currency', () => {
+    expect(previewTrade({ ...portfolio, currency: 'EUR' }, { ticker: 'ARCL', side: 'buy', quantity: 1 }))
+      .toEqual({ error: expect.stringContaining('EUR') as string })
+  })
+
+  it('rejects previews when the portfolio includes manually priced or unknown holdings', () => {
+    const manual = {
+      ...portfolio,
+      positions: [...portfolio.positions, { ticker: 'OTHR', quantity: 1 }],
+      prices: {
+        OTHR: { price: 50, currency: 'USD', asOf: '2026-09-18', source: 'Test' },
+      },
+    }
+    expect(previewTrade(manual, { ticker: 'ARCL', side: 'buy', quantity: 1 }))
+      .toEqual({ error: expect.stringContaining('OTHR') as string })
   })
 
   it.each([

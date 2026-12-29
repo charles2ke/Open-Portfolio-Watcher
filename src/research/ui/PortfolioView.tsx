@@ -54,19 +54,42 @@ export function PortfolioView({
   const [quantity, setQuantity] = useState(0)
   const [includeAlternatives, setIncludeAlternatives] = useState(false)
   const [status, setStatus] = useState('')
+  const currency = baseCurrency(portfolio)
 
-  const holdings = useMemo(
-    () => buildHoldings(portfolio.positions, portfolio.cash),
-    [portfolio.positions, portfolio.cash],
+  const supportedPositions = useMemo(
+    () =>
+      portfolio.positions.filter((position) => {
+        const company = getCompany(position.ticker)
+        return (
+          company !== undefined &&
+          company.security.currency === currency &&
+          portfolio.prices?.[position.ticker] === undefined
+        )
+      }),
+    [portfolio.positions, portfolio.prices, currency],
   )
-  const totalValue = holdings.reduce((sum, holding) => sum + holding.value, 0)
+  const holdings = useMemo(
+    () => buildHoldings(supportedPositions, portfolio.cash),
+    [supportedPositions, portfolio.cash],
+  )
   const metrics = riskMetrics(holdings)
   const conc = concentration(holdings)
-  const unpriced = portfolio.positions.map((position) => position.ticker).filter((entry) => !getCompany(entry))
+  const unpriced = portfolio.positions
+    .map((position) => position.ticker)
+    .filter((ticker) => !getCompany(ticker) && portfolio.prices?.[ticker] === undefined)
+  const unsupported = portfolio.positions
+    .map((position) => position.ticker)
+    .filter((ticker) => {
+      const company = getCompany(ticker)
+      return portfolio.prices?.[ticker] !== undefined || (company !== undefined && company.security.currency !== currency)
+    })
+  const omitted = [...new Set([...unpriced, ...unsupported])]
+  const totalValue = omitted.length === 0
+    ? holdings.reduce((sum, holding) => sum + holding.value, 0)
+    : null
   const matrix = correlationMatrix(
-    portfolio.positions.map((position) => position.ticker).filter((entry) => !unpriced.includes(entry)),
+    supportedPositions.map((position) => position.ticker),
   )
-  const currency = baseCurrency(portfolio)
   const stress = runStressTests(holdings)
   const heatMap = riskHeatMap(holdings, metrics)
   const target = targetAllocation(profile, includeAlternatives)
@@ -116,7 +139,7 @@ export function PortfolioView({
       <Panel title={portfolio.name} subtitle="Positions, cash and benchmark">
         <MetricGrid
           items={[
-            { label: 'Total value', value: formatCurrency(totalValue, currency, 0) },
+            { label: 'Total value', value: totalValue === null ? NOT_AVAILABLE : formatCurrency(totalValue, currency, 0) },
             { label: 'Cash', value: formatCurrency(portfolio.cash, currency, 0) },
             { label: 'Positions', value: String(portfolio.positions.length) },
             { label: 'Transactions', value: String(portfolio.transactions.length) },
@@ -165,11 +188,36 @@ export function PortfolioView({
             {status}
           </p>
         )}
-        {unpriced.length > 0 ? (
-          <p className="empty">
-            No sample data for: {unpriced.join(', ')}. These holdings are left out of every figure on this page. See
-            Accounts &amp; Tax for their value, performance and tax lots.
-          </p>
+        {omitted.length > 0 ? (
+          <div className="empty">
+            {unpriced.length > 0 ? (
+              <p>No sample data for: {unpriced.join(', ')}.</p>
+            ) : null}
+            {unsupported.length > 0 ? (
+              <p>
+                Unsupported holdings omitted: {[...new Set(unsupported)].join(', ')}. Their values require unavailable
+                account-currency conversion.
+              </p>
+            ) : null}
+            <p>No total value is shown for this portfolio.</p>
+            <div className="filters__row">
+              {omitted.map((ticker) => (
+                <button
+                  key={ticker}
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() =>
+                    onChangePortfolio({
+                      ...portfolio,
+                      positions: portfolio.positions.filter((position) => position.ticker !== ticker),
+                    })
+                  }
+                >
+                  Remove {ticker}
+                </button>
+              ))}
+            </div>
+          </div>
         ) : null}
         <DataTable
           caption="Current positions"

@@ -55,12 +55,14 @@ export function ProviderCompanyView({ symbol, source }: { symbol: string; source
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    let cancelled = false
-    void loadProviderCompany(source, symbol).then((loaded) => {
-      if (!cancelled) setCompany(loaded)
-    })
+    const controller = new AbortController()
+    void loadProviderCompany(source, symbol, undefined, controller.signal)
+      .then((loaded) => {
+        if (!controller.signal.aborted) setCompany(loaded)
+      })
+      .catch(() => {})
     return () => {
-      cancelled = true
+      controller.abort()
     }
   }, [source, symbol, attempt])
 

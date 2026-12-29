@@ -124,6 +124,17 @@ describe('Import', () => {
     expect(screen.getByText(/2 new/)).toBeInTheDocument()
   })
 
+  it('uses the selected layout when opening a replacement file', async () => {
+    show()
+    await upload(CSV)
+    await screen.findByText(/2 new/)
+    await userEvent.selectOptions(screen.getByLabelText('File layout'), 'us-broker')
+    await upload('Date,Action,Symbol,Quantity,Price\n12/31/2025,Buy,REAL,1,10')
+    expect(await screen.findByText('1 new, 0 already recorded, 0 with errors.')).toBeInTheDocument()
+    expect(screen.getByLabelText('File layout')).toHaveValue('us-broker')
+    expect(screen.getByLabelText('Date format')).toHaveValue('mdy')
+  })
+
   it('explains unusable files', async () => {
     show()
     const input = screen.getByLabelText('CSV file')
@@ -346,9 +357,9 @@ describe('Live price without a currency', () => {
 
 describe('Planning', () => {
   it('previews a trade without recording it and lists expected dividends', async () => {
-    show({ ...held, cash: 100000, positions: [{ ticker: 'REAL', quantity: 10 }, { ticker: 'ARCL', quantity: 10 }] })
+    show({ ...held, cash: 100000, positions: [{ ticker: 'AQFL', quantity: 10 }, { ticker: 'ARCL', quantity: 10 }] })
     await openTab('Planning')
-    expect(screen.getByText(/No dividend data for: REAL/)).toBeInTheDocument()
+    expect(screen.queryByText(/No dividend data/)).toBeNull()
     fill('Trade ticker', 'NOPE')
     fill('Trade shares', '5')
     expect(screen.getByRole('alert')).toBeInTheDocument()
@@ -362,5 +373,17 @@ describe('Planning', () => {
     show()
     await openTab('Planning')
     expect(screen.queryByText(/No dividend data/)).toBeNull()
+  })
+
+  it('reports unsupported holdings separately in the dividend calendar', async () => {
+    show({
+      ...held,
+      positions: [
+        { ticker: 'REAL', quantity: 10 },
+        { ticker: 'ARCL', quantity: 10 },
+      ],
+    })
+    await openTab('Planning')
+    expect(screen.getByText(/No dividend data for: REAL/)).toBeInTheDocument()
   })
 })

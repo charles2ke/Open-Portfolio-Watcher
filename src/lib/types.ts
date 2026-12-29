@@ -51,7 +51,7 @@ export interface TriggeredAlert {
   changePercent: number
   threshold: number
   /** Set when an absolute price target, not a percentage, was crossed. */
-  target?: { price: number; currency: string }
+  target?: { price: number; currency: string; currencyAssumed?: boolean }
   channels: AlertChannel[]
   destinations: string[]
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadProviderCompany, resolveFundamentalsSource } from './fundamentalsProviders'
+import { resolveFundamentalsSource } from './fundamentalsProviders'
 import type { ProviderCompany } from './fundamentalsProviders'
 
 /** Shapes follow the provider's documentation; the values are made up. */
@@ -46,7 +46,12 @@ function stub(overrides: Record<string, unknown> = {}) {
 
 const metric = (company: ProviderCompany, id: string) => company.metrics.find((entry) => entry.id === id)?.data
 
-beforeEach(() => localStorage.clear())
+let loadProviderCompany: typeof import('./fundamentalsProviders').loadProviderCompany
+beforeEach(async () => {
+  localStorage.clear()
+  vi.resetModules()
+  ;({ loadProviderCompany } = await import('./fundamentalsProviders'))
+})
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -126,14 +131,120 @@ describe('loadProviderCompany', () => {
     await first
     await loadProviderCompany(source, 'REAL')
     expect(mock).toHaveBeenCalledTimes(4)
-    vi.setSystemTime(Date.now() + 25 * 3600 * 1000)
-    void loadProviderCompany(source, 'REAL')
+    const cache = JSON.parse(localStorage.getItem('pw.research.fundamentalsCache')!)
+    cache.REAL.savedAt -= 25 * 3600 * 1000
+    localStorage.setItem('pw.research.fundamentalsCache', JSON.stringify(cache))
+    const expired = loadProviderCompany(source, 'REAL')
+    await vi.advanceTimersByTimeAsync(1200)
     expect(mock).toHaveBeenCalledTimes(5)
+    await vi.advanceTimersByTimeAsync(4000)
+    await expired
   })
 
   it('ignores a damaged cache', async () => {
     localStorage.setItem('pw.research.fundamentalsCache', '[]')
     stub()
     expect((await loadProviderCompany(source, 'REAL', 0)).name).toBe('Real Corp')
+  })
+
+  it('cancels while waiting between dataset requests', async () => {
+    vi.useFakeTimers()
+    const mock = stub()
+    const controller = new AbortController()
+    const loading = loadProviderCompany(source, 'REAL', 100, controller.signal)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mock).toHaveBeenCalledTimes(1)
+    const rejected = expect(loading).rejects.toBeInstanceOf(DOMException)
+    controller.abort()
+    await vi.advanceTimersByTimeAsync(100)
+    await rejected
+  })
+
+  it('does not start an already cancelled lookup or a cancelled queued lookup', async () => {
+    const mock = stub()
+    const alreadyCancelled = new AbortController()
+    alreadyCancelled.abort()
+    await expect(loadProviderCompany(source, 'REAL', 0, alreadyCancelled.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mock).not.toHaveBeenCalled()
+
+    const controller = new AbortController()
+    const loading = loadProviderCompany(source, 'REAL', 0, controller.signal)
+    const rejected = expect(loading).rejects.toMatchObject({ name: 'AbortError' })
+    controller.abort()
+    await rejected
+    expect(mock).not.toHaveBeenCalled()
+  })
+
+  it('stops if cancellation occurs after a provider turn is granted', async () => {
+    const mock = stub()
+    const controller = new AbortController()
+    const now = Date.now()
+    let calls = 0
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => {
+      if (++calls === 2) controller.abort()
+      return now
+    })
+    try {
+      await expect(loadProviderCompany(source, 'REAL', 0, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(mock).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('propagates cancellation of an in-flight request', async () => {
+    const controller = new AbortController()
+    let started: () => void = () => {}
+    const requestStarted = new Promise<void>((resolve) => { started = resolve })
+    const mock = vi.fn((_url: string, options: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      options.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+      started()
+    }))
+    vi.stubGlobal('fetch', mock)
+    const loading = loadProviderCompany(source, 'REAL', 0, controller.signal)
+    const rejected = expect(loading).rejects.toMatchObject({ name: 'AbortError' })
+    await requestStarted
+    controller.abort()
+    await rejected
+    expect(mock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not cache a response cancelled during the final dataset', async () => {
+    const controller = new AbortController()
+    const mock = vi.fn((url: string) => {
+      const name = new URL(url).searchParams.get('function')!
+      if (name === 'CASH_FLOW') {
+        return Promise.resolve({ ok: true, json: async () => {
+          controller.abort()
+          return payloads[name]
+        } })
+      }
+      return Promise.resolve(new Response(JSON.stringify(payloads[name])))
+    })
+    vi.stubGlobal('fetch', mock)
+    await loadProviderCompany(source, 'REAL', 0, controller.signal)
+    expect(mock).toHaveBeenCalledTimes(4)
+    expect(localStorage.getItem('pw.research.fundamentalsCache')).toBeNull()
+  })
+
+  it('spaces overlapping lookups across all provider requests', async () => {
+    vi.useFakeTimers()
+    const starts: number[] = []
+    const mock = vi.fn((url: string) => {
+      starts.push(Date.now())
+      const name = new URL(url).searchParams.get('function')!
+      return Promise.resolve(new Response(JSON.stringify(payloads[name])))
+    })
+    vi.stubGlobal('fetch', mock)
+
+    const first = loadProviderCompany(source, 'REAL', 100)
+    const second = loadProviderCompany(source, 'REAL', 100)
+    await vi.advanceTimersByTimeAsync(1000)
+    await Promise.all([first, second])
+
+    expect(mock).toHaveBeenCalledTimes(8)
+    for (let index = 1; index < starts.length; index += 1) {
+      expect(starts[index] - starts[index - 1]).toBeGreaterThanOrEqual(100)
+    }
   })
 })
