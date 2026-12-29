@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { collectBackup, decryptBackup, describeBackup, encryptBackup, restoreBackup } from './backup'
-import { defaultPortfolio, defaultWatchlists, DEFAULT_PROFILE, RESEARCH_KEYS } from './store'
+import { defaultPortfolio, defaultWatchlists, DEFAULT_PROFILE, loadWatchlists, RESEARCH_KEYS } from './store'
 import { STORAGE_KEYS } from '../lib/storage'
 
 const PASSPHRASE = 'correct horse battery'
@@ -54,6 +54,23 @@ describe('backup', () => {
     restoreBackup({})
     expect(collectBackup()).toEqual({})
     expect(describeBackup({})).toContain('0 portfolios')
+  })
+
+  it('round-trips explicitly empty research watchlists', async () => {
+    const data = { [RESEARCH_KEYS.watchlists]: [] }
+    const file = await encryptBackup(data, PASSPHRASE, 'now')
+    restoreBackup(await decryptBackup(file, PASSPHRASE))
+
+    expect(loadWatchlists()).toEqual([])
+    expect(collectBackup()).toEqual(data)
+  })
+
+  it('clears prior price-alert delivery state when restoring', () => {
+    localStorage.setItem(STORAGE_KEYS.alertState, JSON.stringify({ 'old-watch': { lastSentAt: 1, armed: false } }))
+
+    restoreBackup({ [STORAGE_KEYS.watches]: [] })
+
+    expect(localStorage.getItem(STORAGE_KEYS.alertState)).toBeNull()
   })
 
   it('rejects a wrong passphrase, tampering and foreign files', async () => {
@@ -115,6 +132,27 @@ describe('backup', () => {
       const file = await encryptBackup({ [RESEARCH_KEYS.rules]: [invalidRule] }, PASSPHRASE, 'now')
       await expect(decryptBackup(file, PASSPHRASE)).rejects.toThrow(`contents are not valid (${RESEARCH_KEYS.rules})`)
     }
+  })
+
+  it('accepts only supported price-alert channels in backups', async () => {
+    const watch = {
+      id: 'watch',
+      symbol: 'MSFT',
+      dipPercent: 5,
+      risePercent: 5,
+      channels: ['email', 'sms', 'whatsapp'],
+      email: 'a@b.co',
+      phone: '+15551234567',
+    }
+    const validData = { [STORAGE_KEYS.watches]: [watch] }
+    const validFile = await encryptBackup(validData, PASSPHRASE, 'now')
+    await expect(decryptBackup(validFile, PASSPHRASE)).resolves.toEqual(validData)
+
+    const invalidFile = await encryptBackup({
+      [STORAGE_KEYS.watches]: [{ ...watch, channels: ['pager'] }],
+    }, PASSPHRASE, 'now')
+    await expect(decryptBackup(invalidFile, PASSPHRASE))
+      .rejects.toThrow(`contents are not valid (${STORAGE_KEYS.watches})`)
   })
 
   it('rejects contents that would break or corrupt the app', async () => {

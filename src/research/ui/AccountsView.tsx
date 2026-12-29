@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { localDate } from '../format'
 import { baseCurrency } from '../ledger'
 import { loadNetWorth, saveNetWorth } from '../store'
 import { ActivityPanel } from './ActivityPanel'
@@ -34,7 +35,7 @@ export function AccountsView({ portfolio, portfolios, onSave, onUndo }: Props) {
   const [tab, setTab] = useState('import')
   const [undo, setUndo] = useState<{ message: string; id: string; previous: Portfolio | undefined } | null>(null)
   const [settings, setSettings] = useState<NetWorthSettings>(() => loadNetWorth())
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDate()
 
   function apply(next: Portfolio, message: string) {
     setUndo({ message, id: next.id, previous: portfolios.find((entry) => entry.id === next.id) })

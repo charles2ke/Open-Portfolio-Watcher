@@ -1,4 +1,5 @@
 import { normalizeSymbol } from '../lib/market'
+import { localDate } from './format'
 import {
   baseCurrency,
   cashEffect,
@@ -131,9 +132,25 @@ export interface CsvTable {
 }
 
 function detectDelimiter(text: string): string {
-  const header = text.split(/\r?\n/, 1)[0]
+  const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0 }
+  let cell = ''
+  let quoted = false
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') index += 1
+      else if (char === '"') quoted = false
+    } else if (char === '"' && cell.trim() === '') {
+      cell = ''
+      quoted = true
+    } else if (char in counts) {
+      counts[char] += 1
+      cell = ''
+    } else if (char === '\n') break
+    else cell += char
+  }
   return [',', ';', '\t'].reduce((best, candidate) =>
-    header.split(candidate).length > header.split(best).length ? candidate : best,
+    counts[candidate] > counts[best] ? candidate : best,
   )
 }
 
@@ -147,6 +164,7 @@ export function parseCsv(input: string): CsvTable {
   let quoted = false
   let line = 1
   let startLine = 1
+  let quoteStartLine = 1
   const endRow = () => {
     cells.push(cell.trim())
     if (cells.some((value) => value !== '')) rows.push({ line: startLine, cells })
@@ -165,6 +183,7 @@ export function parseCsv(input: string): CsvTable {
     } else if (char === '"' && cell.trim() === '') {
       cell = ''
       quoted = true
+      quoteStartLine = line
     } else if (char === delimiter) {
       cells.push(cell.trim())
       cell = ''
@@ -173,6 +192,7 @@ export function parseCsv(input: string): CsvTable {
       startLine = line
     } else cell += char
   }
+  if (quoted) throw new SyntaxError(`Unterminated quoted field starting on line ${quoteStartLine}.`)
   endRow()
   return { headers: rows[0]?.cells ?? [], rows: rows.slice(1) }
 }
@@ -383,7 +403,7 @@ export function previewImport(
   mapping: ImportMapping,
   portfolio: Portfolio,
   idPrefix: string,
-  today = new Date().toISOString().slice(0, 10),
+  today = localDate(),
   includeDuplicates = false,
 ): ImportPreview {
   const base = baseCurrency(portfolio)
@@ -393,6 +413,14 @@ export function previewImport(
     recorded.set(key, (recorded.get(key) ?? 0) + 1)
   }
   const rows = table.rows.map((row): ImportRow => {
+    if (row.cells.length > table.headers.length) {
+      return {
+        line: row.line,
+        status: 'error',
+        message: `This row has ${row.cells.length} fields, but the header has ${table.headers.length}.`,
+        transaction: null,
+      }
+    }
     const result = readRow(row, table.headers, mapping, `${idPrefix}-${row.line}`, today)
     if ('error' in result) return { line: row.line, status: 'error', message: result.error, transaction: null }
     const key = fingerprint(result.transaction, base)

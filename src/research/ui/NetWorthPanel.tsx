@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { newId } from '../../lib/ids'
 import { fetchLiveQuote } from '../../lib/market'
 import { resolveQuoteSource } from '../../lib/quoteProviders'
@@ -44,8 +44,11 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
     source: BY_HAND,
   })
   const [error, setError] = useState('')
+  const priceRequest = useRef(0)
   const live = resolveQuoteSource(import.meta.env as Record<string, string | undefined>)
   const worth = computeNetWorth(portfolios, settings)
+
+  useLayoutEffect(() => () => { priceRequest.current += 1 }, [portfolio.id])
 
   /** Shows the message, or clears it and applies the change. */
   function attempt(valid: boolean, message: string, change: () => void) {
@@ -105,6 +108,7 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
   }
 
   function savePrice() {
+    priceRequest.current += 1
     const currency = code(price.currency)
     const value = Number(price.value)
     attempt(
@@ -121,7 +125,9 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
   }
 
   async function loadLivePrice(provider: string) {
+    const request = ++priceRequest.current
     const quote = await fetchLiveQuote(price.ticker)
+    if (request !== priceRequest.current) return
     if (!quote) setError(`No live price for ${price.ticker} is available.`)
     else if (quote.currencyAssumed) {
       setError(
@@ -249,19 +255,28 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
             <SelectField
               label="Holding"
               value={price.ticker}
-              onChange={(ticker) => setPrice({ ...price, ticker, value: '', source: BY_HAND })}
+              onChange={(ticker) => {
+                priceRequest.current += 1
+                setPrice({ ...price, ticker, value: '', source: BY_HAND })
+              }}
               options={unpriced.map((entry) => ({ value: entry, label: entry }))}
             />
             <InputField
               label="Current price"
               type="number"
               value={price.value}
-              onChange={(value) => setPrice({ ...price, value, source: BY_HAND })}
+              onChange={(value) => {
+                priceRequest.current += 1
+                setPrice({ ...price, value, source: BY_HAND })
+              }}
             />
             <InputField
               label="Price currency"
               value={price.currency}
-              onChange={(currency) => setPrice({ ...price, currency })}
+              onChange={(currency) => {
+                priceRequest.current += 1
+                setPrice({ ...price, currency })
+              }}
             />
             {live === null ? null : (
               <button type="button" className="btn btn--ghost btn--sm" onClick={() => void loadLivePrice(live.provider)}>

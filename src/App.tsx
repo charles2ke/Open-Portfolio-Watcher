@@ -87,6 +87,7 @@ export default function App() {
 
   const handleRestored = useCallback(() => {
     session.current += 1
+    alertState.current = {}
     setWatches(loadWatches())
     setQuotes({})
     setTheme(initialTheme())

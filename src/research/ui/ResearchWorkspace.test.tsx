@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ResearchWorkspace } from './ResearchWorkspace'
 import { RESEARCH_KEYS } from '../store'
+import { NOT_AVAILABLE } from '../format'
 
 function renderWorkspace() {
   render(<ResearchWorkspace alertsSlot={<p>Legacy price alerts</p>} onRestored={vi.fn()} />)
@@ -141,11 +142,13 @@ describe('ResearchWorkspace', () => {
     expect(select).toHaveValue('core')
   })
 
-  it('falls back to defaults when stored collections are empty', () => {
+  it('uses the starter portfolio but keeps explicitly empty watchlists empty', async () => {
     localStorage.setItem(RESEARCH_KEYS.portfolios, '[]')
     localStorage.setItem(RESEARCH_KEYS.watchlists, '[]')
     renderWorkspace()
     expect(screen.getByRole('option', { name: 'Core portfolio' })).toBeInTheDocument()
+    await openModule('Watchlists')
+    expect(screen.getByText('0 lists')).toBeInTheDocument()
   })
 
   it('imports into the current or a new account and undoes only that account', async () => {
@@ -160,7 +163,9 @@ describe('ResearchWorkspace', () => {
     await upload('REAL')
     await userEvent.click(screen.getByRole('button', { name: 'Import 1 transaction' }))
     await openModule('Portfolio')
-    expect(screen.getByText(/No sample data for: REAL/)).toBeInTheDocument()
+    expect(screen.getByText(/cannot be valued in .*REAL/)).toBeInTheDocument()
+    const realRow = within(screen.getByRole('table', { name: 'Current positions' })).getByRole('row', { name: /REAL/ })
+    expect(within(realRow).getAllByRole('cell')[3]).toHaveTextContent(NOT_AVAILABLE)
     expect(screen.getAllByText('1.5000').length).toBeGreaterThan(0)
 
     await openModule('Accounts & Tax')

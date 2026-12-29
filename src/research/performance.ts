@@ -51,7 +51,7 @@ function days(from: string, to: string): number {
 /** Annualised internal rate of return as a decimal, or `null` without a solution. */
 export function xirr(flows: CashFlow[]): number | null {
   if (!flows.some((flow) => flow.amount > 0) || !flows.some((flow) => flow.amount < 0)) return null
-  const distinctDates = new Set(flows.map((flow) => flow.date))
+  const distinctDates = new Set(flows.filter((flow) => flow.amount !== 0).map((flow) => flow.date))
   if (distinctDates.size < 2) return null
   const start = flows.reduce((first, flow) => (flow.date < first ? flow.date : first), flows[0].date)
   const value = (rate: number) =>
@@ -89,9 +89,10 @@ function timeWeightedReturn(
   portfolio: Portfolio,
   openings: Position[],
   flows: CashFlow[],
+  dividendDates: Set<string>,
   end: string,
   endValue: number,
-): number | null {
+): number | 'missing-price' | 'unattributable-dividend' {
   const base = baseCurrency(portfolio)
   const heldAfter = (date: string) =>
     lotPositions(
@@ -104,8 +105,10 @@ function timeWeightedReturn(
   let previous = 0
   let growth = 1
   for (const [index, date] of dates.entries()) {
+    // A distribution without preceding invested value cannot be chained reliably.
+    if (previous === 0 && dividendDates.has(date)) return 'unattributable-dividend'
     const value = valueOf(heldAfter(date), (ticker) => closeOn(ticker, date))
-    if (value === null) return null
+    if (value === null) return 'missing-price'
     const added = -flows.filter((flow) => flow.date === date).reduce((sum, flow) => sum + flow.amount, 0)
     if (index > 0 && previous > 0) growth *= (value - added) / previous
     else if (added > 0) growth *= value / added
@@ -143,11 +146,15 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
     reasons.push(`Transactions dated after ${end} are excluded; performance is not available until the valuation date catches up.`)
   }
   const flows: CashFlow[] = []
+  const dividendDates = new Set<string>()
   let unknownFlow = false
   for (const entry of activity) {
     const amount = cashEffect(entry, base)
     if (amount === null) unknownFlow = true
-    else flows.push({ date: entry.date, amount })
+    else {
+      flows.push({ date: entry.date, amount })
+      if (entry.type === 'dividend' && amount !== 0) dividendDates.add(entry.date)
+    }
   }
   if (unknownFlow) reasons.push(`Some transactions have no exchange rate to ${base}.`)
 
@@ -217,9 +224,11 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
   } else if (transactions.some((entry) => isCorporateAction(entry.type))) {
     reasons.push('Time-weighted return is not available after a corporate action, because the sample prices do not include it.')
   } else {
-    const twr = timeWeightedReturn(portfolio, openings, all, end, rawEnd)
-    if (twr === null) reasons.push('Time-weighted return needs prices from before the sample price history begins.')
-    else result.timeWeighted = roundTo(twr * 100)
+    const twr = timeWeightedReturn(portfolio, openings, all, dividendDates, end, rawEnd)
+    if (twr === 'missing-price') reasons.push('Time-weighted return needs prices from before the sample price history begins.')
+    else if (twr === 'unattributable-dividend') {
+      reasons.push('Time-weighted return is not available for dividends received without a preceding invested value, such as on the first day or after full liquidation.')
+    } else result.timeWeighted = roundTo(twr * 100)
   }
   return result
 }

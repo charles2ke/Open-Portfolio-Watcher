@@ -20,7 +20,6 @@ import { AS_OF, getCompany } from '../universe'
 import { MACRO_SERIES } from '../macro'
 import {
   defaultPortfolio,
-  defaultWatchlists,
   loadPortfolios,
   loadProfile,
   loadReports,
@@ -58,10 +57,7 @@ export function ResearchWorkspace({
     return stored.length > 0 ? stored : [defaultPortfolio()]
   })
   const [portfolioId, setPortfolioId] = useState<string>(() => portfolios[0].id)
-  const [watchlists, setWatchlists] = useState<ResearchWatchlist[]>(() => {
-    const stored = loadWatchlists()
-    return stored.length > 0 ? stored : defaultWatchlists()
-  })
+  const [watchlists, setWatchlists] = useState<ResearchWatchlist[]>(() => loadWatchlists())
   const [reports, setReports] = useState<ResearchReport[]>(() => loadReports())
   const [screens, setScreens] = useState<SavedScreen[]>(() => loadScreens())
   const [unsaved, setUnsaved] = useState(false)

@@ -76,11 +76,14 @@ export function computeNetWorth(portfolios: Portfolio[], settings: NetWorthSetti
   ): NetWorthLine => {
     const rate = rateTo(settings, entry.currency)
     if (entry.value === null) missing.add(`No price for ${entry.name}`)
-    else if (rate === null) missing.add(`No ${entry.currency} to ${settings.currency} exchange rate`)
+    else if (entry.value !== 0 && rate === null) missing.add(`No ${entry.currency} to ${settings.currency} exchange rate`)
     const sign = entry.kind === 'liability' ? -1 : 1
+    const converted = entry.value === 0 ? 0
+      : entry.value === null || rate === null ? null
+      : roundTo(entry.value * rate * sign)
     return {
       ...entry,
-      converted: entry.value === null || rate === null ? null : roundTo(entry.value * rate * sign),
+      converted,
     }
   }
   const lines = [

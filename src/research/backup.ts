@@ -1,5 +1,6 @@
-import { STORAGE_KEYS } from '../lib/storage'
+import { ALERT_CHANNELS } from '../lib/alerts'
 import { isValidSymbol } from '../lib/market'
+import { STORAGE_KEYS } from '../lib/storage'
 import { IMPORT_FIELDS } from './csvImport'
 import { TRANSACTION_LABELS, validateTransaction } from './ledger'
 import { METRICS } from './screener'
@@ -109,7 +110,8 @@ const isTransaction: Check = (value) =>
 const CHECKS: Record<string, Check> = {
   [STORAGE_KEYS.watches]: list(
     shape({
-      id: isText, symbol: isSymbol, dipPercent: isNumber, risePercent: isNumber, channels: list(isText), email: isText, phone: isText,
+      id: isText, symbol: isSymbol, dipPercent: isNumber, risePercent: isNumber,
+      channels: list(oneOf(...ALERT_CHANNELS)), email: isText, phone: isText,
       targetBelow: optional(isNumber), targetAbove: optional(isNumber), cooldownMinutes: optional(isNumber),
       quietStart: optional(isTime), quietEnd: optional(isTime),
     }),
@@ -293,11 +295,12 @@ export async function decryptBackup(text: string, passphrase: string): Promise<B
 
 /**
  * Replaces the stored user data with the backup. Keys the backup does not have
- * are cleared so the result matches the exported state. If storage fails midway,
+ * are cleared so the result matches the exported state. Alert delivery state is
+ * discarded. If storage fails midway,
  * rollback is attempted and any rollback failure is reported.
  */
 export function restoreBackup(data: BackupData): void {
-  const keys = Object.keys(CHECKS)
+  const keys = [...Object.keys(CHECKS), STORAGE_KEYS.alertState]
   const changes = keys.map((key) => {
     const previous = globalThis.localStorage.getItem(key)
     const next = Object.hasOwn(data, key) ? JSON.stringify(data[key]) : null

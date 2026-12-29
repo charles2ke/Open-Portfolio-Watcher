@@ -49,6 +49,13 @@ describe('previewTrade', () => {
     expect(previewTrade(portfolio, { ticker: 'CNVX', side: 'buy', quantity: 1 })).toMatchObject({ before: { positionWeight: 0 } })
   })
 
+  it('lets sale proceeds reduce a negative cash balance', () => {
+    const result = previewTrade({ ...portfolio, cash: -500 }, { ticker: 'ARCL', side: 'sell', quantity: 1 })
+    if ('error' in result) throw new Error(result.error)
+    expect(result.after.cash).toBeCloseTo(-500 - result.cost, 2)
+    expect(result.after.cash).toBeGreaterThan(-500)
+  })
+
   it('rejects a trade whose currency differs from the account currency', () => {
     expect(previewTrade({ ...portfolio, currency: 'EUR' }, { ticker: 'ARCL', side: 'buy', quantity: 1 }))
       .toEqual({ error: expect.stringContaining('EUR') as string })

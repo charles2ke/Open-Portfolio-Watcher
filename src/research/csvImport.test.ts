@@ -38,6 +38,24 @@ describe('parseCsv', () => {
     expect(parseCsv('a\tb\n1\t2').rows[0].cells).toEqual(['1', '2'])
     expect(parseCsv('')).toEqual({ headers: [], rows: [] })
   })
+
+  it('ignores delimiters inside quoted header fields when detecting the delimiter', () => {
+    const table = parseCsv('"Date;history;source;more",Type,Ticker\n2024-01-02,Buy,ACME')
+    expect(table.headers).toEqual(['Date;history;source;more', 'Type', 'Ticker'])
+    expect(table.rows[0].cells).toEqual(['2024-01-02', 'Buy', 'ACME'])
+  })
+
+  it('handles escaped quotes in quoted headers during delimiter detection', () => {
+    const table = parseCsv('"Date ""old; raw""; source";Type;Ticker\n2024-01-02;Buy;ACME')
+    expect(table.headers).toEqual(['Date "old; raw"; source', 'Type', 'Ticker'])
+    expect(table.rows[0].cells).toEqual(['2024-01-02', 'Buy', 'ACME'])
+  })
+
+  it('rejects unterminated quoted fields', () => {
+    expect(() => parseCsv('Date,Type\n2024-01-02,"Buy')).toThrow(
+      'Unterminated quoted field starting on line 2.',
+    )
+  })
 })
 
 describe('value parsing', () => {
@@ -236,6 +254,19 @@ describe('previewImport', () => {
     expect(result.errors).toBe(1)
     expect(result.rows[0]).toMatchObject({ line: 2, status: 'error', transaction: null })
     expect(result.rows[0].message).toContain(message)
+  })
+
+  it('rejects rows with more fields than the header', () => {
+    const result = preview(
+      'Date,Type,Ticker,Quantity,Price\n2024-01-02,Buy,ACME,1,10,unexpected',
+    )
+    expect(result.rows[0]).toMatchObject({
+      line: 2,
+      status: 'error',
+      message: 'This row has 6 fields, but the header has 5.',
+      transaction: null,
+    })
+    expect(result.added).toEqual([])
   })
 
   it('accepts conventional minus signs and refuses reversals', () => {

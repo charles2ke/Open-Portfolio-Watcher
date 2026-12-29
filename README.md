@@ -125,8 +125,9 @@ fictional. The application is deliberately built so that:
   account-currency price; negative cash is retained as a liability and cash uses the account currency.
 - when net portfolio value is zero or negative, the dashboard and portfolio withhold weights and
   risk metrics (including saved risk metrics), rather than treating zero weights as meaningful.
-- dashboard valuation includes manual prices in the account currency, taking precedence over sample
-  prices. Complete price coverage permits a total even when sample histories do not support risk metrics.
+- dashboard and portfolio valuation include manual prices in the account currency, taking precedence
+  over sample prices. Complete price coverage permits a total even when sample histories do not support
+  risk metrics; dividend income is withheld when holdings are omitted from its calculation.
 
 ### Real securities
 

@@ -32,6 +32,11 @@ describe('xirr', () => {
     expect(xirr([{ date: '2025-01-01', amount: -1 }, { date: '2025-01-01', amount: 5 }])).toBeNull()
     expect(xirr([{ date: '2025-01-01', amount: -1 }, { date: '2025-01-01', amount: 1 }])).toBeNull()
     expect(xirr([
+      { date: '2025-01-01', amount: -100 },
+      { date: '2025-01-01', amount: 100 },
+      { date: '2025-01-02', amount: 0 },
+    ])).toBeNull()
+    expect(xirr([
       { date: '2025-01-01', amount: 420 },
       { date: '2025-06-01', amount: -224 },
       { date: '2026-01-01', amount: 211 },
@@ -75,8 +80,53 @@ describe('measurePerformance', () => {
     expect(measure(portfolio, AS_OF).timeWeighted).toBeCloseTo(expected * 100, 1)
     const sold = recordTransactions(account(), portfolio.transactions.slice(0, 2))
     expect(measure(sold, dates[1]).timeWeighted).toBeCloseTo((at(dates[1]) / at(dates[0]) - 1) * 100, 1)
-    const late = recordTransactions(sold, [tx({ ticker: 'ARCL', date: dates[2], type: 'dividend', quantity: 1, price: 1 })])
-    expect(measure(late, AS_OF).timeWeighted).toBeCloseTo((at(dates[1]) / at(dates[0]) - 1) * 100, 1)
+  })
+
+  it('withholds time-weighted return for dividends received after full liquidation, even on re-entry', () => {
+    const dates = ['2025-06-02', '2025-09-01', '2025-10-01']
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: dates[0], price: closeOn('ARCL', dates[0])! }),
+      tx({ ticker: 'ARCL', date: dates[1], type: 'sell', price: closeOn('ARCL', dates[1])! }),
+      tx({ ticker: 'ARCL', date: dates[2], type: 'dividend', quantity: 1, price: 50 }),
+    ])
+    const reentered = recordTransactions(portfolio, [
+      tx({ ticker: 'ARCL', date: dates[2], price: closeOn('ARCL', dates[2])! }),
+    ])
+    for (const result of [measure(portfolio, AS_OF), measure(reentered, AS_OF)]) {
+      expect(result.timeWeighted).toBeNull()
+      expect(result.reasons.join(' ')).toContain('without a preceding invested value')
+    }
+  })
+
+  it('withholds time-weighted return for a dividend on the first investment day', () => {
+    const date = '2025-06-02'
+    const dividend = tx({ ticker: 'ARCL', date, type: 'dividend', quantity: 1, price: 50 })
+    const buy = tx({ ticker: 'ARCL', date, price: closeOn('ARCL', date)! })
+    for (const entries of [[dividend], [buy, dividend]]) {
+      const result = measure(recordTransactions(account(), entries), AS_OF)
+      expect(result.timeWeighted).toBeNull()
+      expect(result.reasons.join(' ')).toContain('without a preceding invested value')
+    }
+  })
+
+  it('continues to calculate time-weighted return for dividends during a holding period', () => {
+    const [buyDate, dividendDate] = ['2025-06-02', '2025-09-01']
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: buyDate, quantity: 1, price: closeOn('ARCL', buyDate)! }),
+      tx({ ticker: 'ARCL', date: dividendDate, type: 'dividend', quantity: 1, price: 1 }),
+    ])
+    const expected = ((closeOn('ARCL', dividendDate)! + 1) / closeOn('ARCL', buyDate)!)
+      * (closeOn('ARCL', AS_OF)! / closeOn('ARCL', dividendDate)!) - 1
+    expect(measure(portfolio, AS_OF).timeWeighted).toBeCloseTo(expected * 100, 1)
+  })
+
+  it('starts tracking price changes after a zero-cost acquisition', () => {
+    const date = '2025-06-02'
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date, quantity: 1, price: 0 }),
+    ])
+    const result = measure(portfolio, AS_OF)
+    expect(result.timeWeighted).toBeCloseTo((closeOn('ARCL', AS_OF)! / closeOn('ARCL', date)! - 1) * 100, 1)
   })
 
   it('values opening holdings at the first known close', () => {

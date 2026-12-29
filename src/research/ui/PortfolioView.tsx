@@ -56,6 +56,19 @@ export function PortfolioView({
   const [status, setStatus] = useState('')
   const currency = baseCurrency(portfolio)
 
+  const valuations = portfolio.positions.map((position) => {
+    const company = getCompany(position.ticker)
+    const manual = portfolio.prices?.[position.ticker]
+    const quote = manual ?? {
+      price: company?.prices[company.prices.length - 1]?.close,
+      currency: company?.security.currency,
+    }
+    const price = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
+      ? quote.price : null
+    const value = price !== null && quote.currency === currency && Number.isFinite(position.quantity)
+      ? position.quantity * price : null
+    return { position, company, manual, price, value, quoteCurrency: quote.currency }
+  })
   const supportedPositions = useMemo(
     () =>
       portfolio.positions.filter((position) => {
@@ -63,7 +76,10 @@ export function PortfolioView({
         return (
           company !== undefined &&
           company.security.currency === currency &&
-          portfolio.prices?.[position.ticker] === undefined
+          portfolio.prices?.[position.ticker] === undefined &&
+          Number.isFinite(position.quantity) &&
+          Number.isFinite(company.prices[company.prices.length - 1]?.close) &&
+          company.prices[company.prices.length - 1].close > 0
         )
       }),
     [portfolio.positions, portfolio.prices, currency],
@@ -74,20 +90,14 @@ export function PortfolioView({
   )
   const metrics = riskMetrics(holdings)
   const conc = concentration(holdings)
-  const unpriced = portfolio.positions
-    .map((position) => position.ticker)
-    .filter((ticker) => !getCompany(ticker) && portfolio.prices?.[ticker] === undefined)
-  const unsupported = portfolio.positions
-    .map((position) => position.ticker)
-    .filter((ticker) => {
-      const company = getCompany(ticker)
-      return portfolio.prices?.[ticker] !== undefined || (company !== undefined && company.security.currency !== currency)
-    })
-  const omitted = [...new Set([...unpriced, ...unsupported])]
-  const totalValue = omitted.length === 0
-    ? holdings.reduce((sum, holding) => sum + holding.value, 0)
+  const unvalued = [...new Set(valuations.filter(({ value }) => value === null).map(({ position }) => position.ticker))]
+  const omitted = [...new Set(portfolio.positions
+    .filter((position) => !supportedPositions.includes(position))
+    .map((position) => position.ticker))]
+  const totalValue = unvalued.length === 0
+    ? valuations.reduce((sum, { value }) => sum + value!, portfolio.cash)
     : null
-  const riskUnavailable = totalValue === null || totalValue <= 0
+  const riskUnavailable = totalValue === null || totalValue <= 0 || omitted.length > 0
   const matrix = correlationMatrix(
     supportedPositions.map((position) => position.ticker),
   )
@@ -189,74 +199,52 @@ export function PortfolioView({
             {status}
           </p>
         )}
-        {omitted.length > 0 ? (
+        {unvalued.length > 0 ? (
           <div className="empty">
-            {unpriced.length > 0 ? (
-              <p>No sample data for: {unpriced.join(', ')}.</p>
-            ) : null}
-            {unsupported.length > 0 ? (
-              <p>
-                Unsupported holdings omitted: {[...new Set(unsupported)].join(', ')}. Their values require unavailable
-                account-currency conversion.
-              </p>
-            ) : null}
-            <p>No total value is shown for this portfolio.</p>
-            <p>Risk metrics and portfolio-wide analysis below are incomplete until every holding can be valued.</p>
-            <div className="filters__row">
-              {omitted.map((ticker) => (
-                <button
-                  key={ticker}
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={() =>
-                    onChangePortfolio({
-                      ...portfolio,
-                      positions: portfolio.positions.filter((position) => position.ticker !== ticker),
-                    })
-                  }
-                >
-                  Remove {ticker}
-                </button>
-              ))}
-            </div>
+            <p>Portfolio value is unavailable because these holdings cannot be valued in {currency}: {unvalued.join(', ')}.</p>
           </div>
         ) : null}
         <DataTable
           caption="Current positions"
           columns={['Ticker', 'Quantity', 'Price', 'Value', 'Weight', 'Sector', 'Currency', '']}
-          rows={holdings.map((holding) => ({
+          rows={[...valuations.map(({ position, company, manual, price, value, quoteCurrency }) => ({
+            key: position.ticker,
+            cells: [
+              company && !manual ? (
+                <button key="ticker" type="button" className="link" onClick={() => onOpenCompany(position.ticker)}>
+                  {position.ticker}
+                </button>
+              ) : position.ticker,
+              formatNumber(position.quantity, Number.isInteger(position.quantity) ? 0 : 4),
+              price === null ? NOT_AVAILABLE : formatNumber(price),
+              value === null ? NOT_AVAILABLE : formatNumber(value, 0),
+              totalValue === null || totalValue <= 0 || value === null ? NOT_AVAILABLE : formatPercent((value / totalValue) * 100),
+              company && !manual ? company.security.sector : NOT_AVAILABLE,
+              quoteCurrency ?? NOT_AVAILABLE,
+              <button
+                key="remove"
+                type="button"
+                className="btn btn--ghost btn--sm"
+                aria-label={company && !manual ? undefined : `Remove ${position.ticker}`}
+                onClick={() =>
+                  onChangePortfolio({
+                    ...portfolio,
+                    positions: portfolio.positions.filter((entry) => entry.ticker !== position.ticker),
+                  })
+                }
+              >
+                Remove
+              </button>,
+            ],
+          })), ...holdings.filter((holding) => holding.ticker === 'CASH').map((holding) => ({
             key: holding.ticker,
             cells: [
-              holding.ticker === 'CASH' ? (
-                'CASH'
-              ) : (
-                <button key="ticker" type="button" className="link" onClick={() => onOpenCompany(holding.ticker)}>
-                  {holding.ticker}
-                </button>
-              ),
-              formatNumber(holding.quantity, Number.isInteger(holding.quantity) ? 0 : 4),
-              formatNumber(holding.price),
+              'CASH', formatNumber(holding.quantity, 0), formatNumber(holding.price),
               formatNumber(holding.value, 0),
-              riskUnavailable ? NOT_AVAILABLE : formatPercent(holding.weight * 100),
-              holding.sector,
-              holding.currency,
-              holding.ticker === 'CASH' ? null : (
-                <button
-                  key="remove"
-                  type="button"
-                  className="btn btn--ghost btn--sm"
-                  onClick={() =>
-                    onChangePortfolio({
-                      ...portfolio,
-                      positions: portfolio.positions.filter((position) => position.ticker !== holding.ticker),
-                    })
-                  }
-                >
-                  Remove
-                </button>
-              ),
+              totalValue === null || totalValue <= 0 ? NOT_AVAILABLE : formatPercent((holding.value / totalValue) * 100),
+              holding.sector, holding.currency, null,
             ],
-          }))}
+          }))]}
         />
       </Panel>
 
@@ -265,7 +253,7 @@ export function PortfolioView({
           <p className="empty">Portfolio weights, risk metrics and allocation analysis require positive net value.</p>
         ) : null}
         {omitted.length > 0 ? (
-          <p className="empty">Risk metrics are unavailable because holdings are omitted from the calculation.</p>
+          <p className="empty">Risk metrics are unavailable because sample price histories do not support: {omitted.join(', ')}.</p>
         ) : null}
         <MetricGrid
           items={[
@@ -555,12 +543,15 @@ export function PortfolioView({
       <Panel title="Dividend income">
         <MetricGrid
           items={[
-            { label: 'Weighted yield', value: formatPercent(income.weightedYieldPercent) },
-            { label: 'Estimated annual income', value: formatNumber(income.annualIncome, 0) },
-            { label: 'Estimated quarterly income', value: formatNumber(income.quarterlyIncome, 0) },
-            { label: 'Estimated monthly income', value: formatNumber(income.monthlyIncome, 0) },
+            { label: 'Weighted yield', value: omitted.length > 0 ? NOT_AVAILABLE : formatPercent(income.weightedYieldPercent) },
+            { label: 'Estimated annual income', value: omitted.length > 0 ? NOT_AVAILABLE : formatNumber(income.annualIncome, 0) },
+            { label: 'Estimated quarterly income', value: omitted.length > 0 ? NOT_AVAILABLE : formatNumber(income.quarterlyIncome, 0) },
+            { label: 'Estimated monthly income', value: omitted.length > 0 ? NOT_AVAILABLE : formatNumber(income.monthlyIncome, 0) },
           ]}
         />
+        {omitted.length > 0 ? (
+          <p className="empty">Dividend income is unavailable because these holdings are omitted: {omitted.join(', ')}.</p>
+        ) : <>
         <DataTable
           caption="Income by sector"
           columns={['Sector', 'Income', 'Share']}
@@ -572,9 +563,10 @@ export function PortfolioView({
         {income.unavailable.length > 0 ? (
           <p className="empty">
             No dividend data for: {income.unavailable.join(', ')}. These holdings are excluded rather than assumed to
-            yield zero.
+            yield zero; the income figures above are partial.
           </p>
         ) : null}
+        </>}
       </Panel>
 
       {!riskUnavailable ? <Panel title="Macro exposure">

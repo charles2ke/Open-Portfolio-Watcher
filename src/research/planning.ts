@@ -109,7 +109,9 @@ export function previewTrade(
   if (trade.side === 'sell' && trade.quantity > held) return { error: `You hold ${held} shares of ${ticker}.` }
   const change = trade.side === 'buy' ? trade.quantity : -trade.quantity
   const cost = roundTo(change * company.prices[company.prices.length - 1].close)
-  if (cost > portfolio.cash) return { error: `This trade needs ${cost} in cash and the account has ${portfolio.cash}.` }
+  if (trade.side === 'buy' && cost > portfolio.cash) {
+    return { error: `This trade needs ${cost} in cash and the account has ${portfolio.cash}.` }
+  }
   const positions = [
     ...portfolio.positions.filter((position) => position.ticker !== ticker),
     { ticker, quantity: held + change },

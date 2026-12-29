@@ -69,8 +69,10 @@ export function ImportPanel({ portfolio, onImport }: Props) {
     let next: CsvTable
     try {
       next = parseCsv(await file.text())
-    } catch {
-      if (read === fileRead.current) setError('The file could not be read.')
+    } catch (error) {
+      if (read === fileRead.current) {
+        setError(error instanceof SyntaxError ? error.message : 'The file could not be read.')
+      }
       return
     }
     if (read !== fileRead.current) return

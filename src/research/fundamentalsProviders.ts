@@ -195,6 +195,8 @@ export function parseAlphaVantageCompany(
 }
 
 const FORECAST_YEARS = 5
+const MIN_ANNUAL_PERIOD_GAP_MS = 300 * 24 * 60 * 60 * 1000
+const MAX_ANNUAL_PERIOD_GAP_MS = 400 * 24 * 60 * 60 * 1000
 
 /** Runs the shared DCF engine only when every input was actually reported. */
 function estimateDcf(
@@ -205,8 +207,13 @@ function estimateDcf(
   const incomeReports = annualReports(payloads.INCOME_STATEMENT)
   const income = incomeReports[0]
   const incomePeriod = income ? String(income.fiscalDateEnding) : null
-  const priorIncome = incomePeriod
-    ? incomeReports.find((report) => String(report.fiscalDateEnding) !== incomePeriod)
+  const incomePeriodTime = incomePeriod ? Date.parse(`${incomePeriod}T00:00:00Z`) : NaN
+  const priorIncome = Number.isFinite(incomePeriodTime)
+    ? incomeReports.find((report) => {
+        const periodTime = Date.parse(`${String(report.fiscalDateEnding)}T00:00:00Z`)
+        const gap = incomePeriodTime - periodTime
+        return gap >= MIN_ANNUAL_PERIOD_GAP_MS && gap <= MAX_ANNUAL_PERIOD_GAP_MS
+      })
     : undefined
   const balanceReports = annualReports(payloads.BALANCE_SHEET)
   const cashReports = annualReports(payloads.CASH_FLOW)
@@ -242,7 +249,7 @@ function estimateDcf(
   ) {
     missing.push('income, balance sheet and cash flow statements must cover the same fiscal period')
   }
-  const currencies = [income, balance, cash].map((report) => text(report?.reportedCurrency))
+  const currencies = [income, priorIncome, balance, cash].map((report) => text(report?.reportedCurrency))
   if (missing.length === 0 && currencies.some((entry) => entry === null || entry !== currency)) {
     missing.push('statements in the same currency as the share price')
   }
@@ -371,7 +378,14 @@ export async function loadProviderCompany(
   }
   const company = parseAlphaVantageCompany(symbol, payloads, problems, new Date().toISOString())
   if (problems.length === 0 && !signal?.aborted) {
-    writeJSON(CACHE_KEY, { ...cache, [symbol]: { savedAt: Date.now(), company } })
+    const now = Date.now()
+    const freshCache = Object.fromEntries(
+      Object.entries(cache ?? {}).filter(([, entry]) => {
+        const savedAt = numeric(record(entry)?.savedAt)
+        return savedAt !== null && now - savedAt < CACHE_MS
+      }),
+    )
+    writeJSON(CACHE_KEY, { ...freshCache, [symbol]: { savedAt: now, company } })
   }
   return company
 }

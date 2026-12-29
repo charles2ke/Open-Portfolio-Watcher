@@ -79,6 +79,69 @@ describe('PortfolioView', () => {
   it('withholds total value when a holding requires unavailable FX conversion', () => {
     renderView({ positions: [{ ticker: 'VLGR', quantity: 10 }] })
     expect(screen.getByText('Total value').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByRole('row', { name: /VLGR/ })).toHaveTextContent(NOT_AVAILABLE)
+  })
+
+  it('values saved account-currency prices while withholding unsupported risk and dividend metrics', async () => {
+    const { onSaveReport } = renderView({
+      currency: 'EUR',
+      cash: 100,
+      positions: [{ ticker: 'REAL', quantity: 3 }, { ticker: 'ARCL', quantity: 2 }],
+      prices: {
+        REAL: { price: 50, currency: 'EUR', asOf: '2026-09-18', source: 'Test' },
+        ARCL: { price: 80, currency: 'EUR', asOf: '2026-09-18', source: 'Test' },
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('410 EUR')
+    const positions = within(screen.getByRole('table', { name: 'Current positions' }))
+    expect(positions.getByRole('row', { name: /REAL/ })).toHaveTextContent('150')
+    expect(positions.getByRole('row', { name: /ARCL/ })).toHaveTextContent('160')
+    expect(positions.getByRole('row', { name: /REAL/ })).toHaveTextContent('36.59%')
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByText('Estimated annual income').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByText(/Dividend income is unavailable/)).toHaveTextContent('REAL, ARCL')
+    expect(screen.queryByRole('table', { name: 'Income by sector' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save risk report' }))
+    expect(onSaveReport).toHaveBeenCalledWith(
+      'Portfolio risk', null,
+      expect.objectContaining({ omittedHoldings: 'REAL, ARCL', complete: 'false' }),
+      expect.objectContaining({ totalValue: 410, beta: null }),
+    )
+  })
+
+  it('shows all positions but withholds totals and dividend metrics when price coverage is incomplete', () => {
+    renderView({
+      positions: [{ ticker: 'AQFL', quantity: 1 }, { ticker: 'REAL', quantity: 2 }, { ticker: 'OTHER', quantity: 1 }],
+      prices: {
+        REAL: { price: 50, currency: 'USD', asOf: '2026-09-18', source: 'Test' },
+        OTHER: { price: 30, currency: 'EUR', asOf: '2026-09-18', source: 'Test' },
+      },
+    })
+    const positions = within(screen.getByRole('table', { name: 'Current positions' }))
+    expect(positions.getByRole('row', { name: /REAL/ })).toHaveTextContent('100')
+    expect(positions.getByRole('row', { name: /OTHER/ })).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByText(/cannot be valued/)).toHaveTextContent('OTHER')
+    expect(screen.getByText('Weighted yield').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByText(/Dividend income is unavailable/)).toHaveTextContent('REAL, OTHER')
+  })
+
+  it('does not report zero dividends for an unpriced real-only portfolio', () => {
+    renderView({ positions: [{ ticker: 'REAL', quantity: 2 }] })
+    expect(screen.getByText('Weighted yield').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByText('Estimated annual income').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByText(/Dividend income is unavailable/)).toHaveTextContent('REAL')
+  })
+
+  it('uses a saved price instead of a sample price in the same currency', () => {
+    renderView({
+      cash: 0,
+      positions: [{ ticker: 'ARCL', quantity: 2 }],
+      prices: { ARCL: { price: 42, currency: 'USD', asOf: '2026-09-18', source: 'Test' } },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('84 USD')
+    expect(screen.getByRole('row', { name: /ARCL/ })).toHaveTextContent('42.00')
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent(NOT_AVAILABLE)
   })
 
   it('keeps negative cash and labels it in the account currency', () => {
@@ -182,7 +245,7 @@ describe('PortfolioView', () => {
 
   it('excludes holdings without dividend data from income analytics', () => {
     renderView({ positions: [{ ticker: 'NBLA', quantity: 100 }] })
-    expect(screen.getByText(/No dividend data for/)).toBeInTheDocument()
+    expect(screen.getByText(/No dividend data for/)).toHaveTextContent('partial')
   })
 
   it('reports unavailable liquidity for a cash-only portfolio', () => {

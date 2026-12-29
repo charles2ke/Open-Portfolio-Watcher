@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AccountsView } from './AccountsView'
+import { NetWorthPanel } from './NetWorthPanel'
 import { MAX_CSV_BYTES } from '../csvImport'
 import { NOT_AVAILABLE } from '../format'
+import { DEFAULT_NET_WORTH } from '../netWorth'
 import { loadImportMappings, loadNetWorth } from '../store'
 import type { Portfolio } from '../types'
 
@@ -140,6 +142,8 @@ describe('Import', () => {
     const input = screen.getByLabelText('CSV file')
     await upload('Date,Type\n')
     expect(await screen.findByRole('alert')).toHaveTextContent('no data rows')
+    await upload('Date,Type\n2025-01-02,"Buy')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unterminated quoted field starting on line 2.')
     const large = new File(['x'], 'large.csv')
     Object.defineProperty(large, 'size', { value: MAX_CSV_BYTES + 1 })
     fireEvent.change(input, { target: { files: [large] } })
@@ -348,6 +352,81 @@ describe('Net worth', () => {
     expect(await screen.findByDisplayValue('130')).toBeInTheDocument()
     await click('Save price')
     expect(latest[0].prices?.OTHR).toMatchObject({ price: 130, source: expect.stringContaining('Live quote') })
+  })
+
+  it('ignores a stale quote after switching holdings and editing the price', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    let resolveQuote!: (response: { ok: boolean; json: () => Promise<object> }) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveQuote = resolve })))
+    show({ ...held, positions: [...held.positions, { ticker: 'OTHR', quantity: 1 }] })
+    await openTab('Net worth')
+    await click('Get live price')
+    await userEvent.selectOptions(screen.getByLabelText('Holding'), 'OTHR')
+    fill('Current price', '42')
+    fill('Price currency', 'EUR')
+    await act(async () => resolveQuote({ ok: true, json: async () => ({ price: 130, currency: 'USD', series: [130] }) }))
+    expect(screen.getByLabelText('Holding')).toHaveValue('OTHR')
+    expect(screen.getByLabelText('Current price')).toHaveValue(42)
+    expect(screen.getByLabelText('Price currency')).toHaveValue('EUR')
+    await click('Save price')
+    expect(latest[0].prices?.OTHR).toMatchObject({ price: 42, currency: 'EUR', source: 'Entered by you' })
+  })
+
+  it('ignores older quote failures and responses after newer lookups or a save', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const pending: Array<(response: { ok: boolean; json: () => Promise<object> }) => void> = []
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { pending.push(resolve) })))
+    show(held)
+    await openTab('Net worth')
+    await click('Get live price')
+    await click('Get live price')
+    await act(async () => pending[1]({ ok: true, json: async () => ({ price: 140, currency: 'USD', series: [140] }) }))
+    await act(async () => pending[0]({ ok: false, json: async () => ({}) }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByLabelText('Current price')).toHaveValue(140)
+
+    await click('Get live price')
+    await click('Save price')
+    await act(async () => pending[2]({ ok: true, json: async () => ({ price: 150, currency: 'USD', series: [150] }) }))
+    expect(screen.getByLabelText('Current price')).toHaveValue(null)
+    expect(latest[0].prices?.REAL).toMatchObject({ price: 140 })
+  })
+
+  it.each(['Current price', 'Price currency'])('ignores a stale quote after editing %s', async (field) => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    let resolveQuote!: (response: { ok: boolean; json: () => Promise<object> }) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveQuote = resolve })))
+    show(held)
+    await openTab('Net worth')
+    await click('Get live price')
+    fill(field, field === 'Current price' ? '42' : 'EUR')
+    await act(async () => resolveQuote({ ok: true, json: async () => ({ price: 130, currency: 'USD', series: [130] }) }))
+    expect(screen.getByLabelText(field)).toHaveValue(field === 'Current price' ? 42 : 'EUR')
+  })
+
+  it.each([true, false])('ignores a pending quote after switching accounts (success: %s)', async (ok) => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const pending: Array<(response: { ok: boolean; json: () => Promise<object> }) => void> = []
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { pending.push(resolve) })))
+    const other = { ...held, id: 'p2', name: 'Other' }
+    const props = {
+      portfolio: held,
+      portfolios: [held, other],
+      settings: DEFAULT_NET_WORTH,
+      today: '2026-01-01',
+      onChangeSettings: () => true,
+      onChangePortfolio: vi.fn(),
+    }
+    const { rerender } = render(<NetWorthPanel {...props} />)
+    await click('Get live price')
+    rerender(<NetWorthPanel {...props} portfolio={other} />)
+    await act(async () => pending[0]({ ok, json: async () => ({ price: 130, currency: 'USD', series: [130] }) }))
+    expect(screen.getByLabelText('Current price')).toHaveValue(null)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await click('Get live price')
+    await act(async () => pending[1]({ ok: true, json: async () => ({ price: 140, currency: 'USD', series: [140] }) }))
+    expect(screen.getByLabelText('Current price')).toHaveValue(140)
   })
 })
 

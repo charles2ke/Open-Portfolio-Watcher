@@ -105,6 +105,71 @@ describe('loadProviderCompany', () => {
     expect((await loadProviderCompany(source, 'REAL', 0)).dcfMissing).toEqual(['statements in the same currency as the share price'])
   })
 
+  it('withholds the DCF when annual reports are more than 400 days apart', async () => {
+    stub({
+      INCOME_STATEMENT: {
+        annualReports: [
+          { fiscalDateEnding: '2024-01-01', reportedCurrency: 'USD', totalRevenue: '800000000' },
+          {
+            fiscalDateEnding: '2025-12-31', reportedCurrency: 'USD', totalRevenue: '1000000000',
+            operatingIncome: '200000000', incomeBeforeTax: '180000000', incomeTaxExpense: '36000000',
+            depreciationAndAmortization: '50000000',
+          },
+        ],
+      },
+    })
+    const company = await loadProviderCompany(source, 'REAL', 0)
+    expect(company.dcf).toBeNull()
+    expect(company.dcfMissing).toContain('prior-year revenue')
+  })
+
+  it('accepts adjacent annual reports with shifted fiscal year-end dates', async () => {
+    stub({
+      INCOME_STATEMENT: {
+        annualReports: [
+          { fiscalDateEnding: '2024-12-28', reportedCurrency: 'USD', totalRevenue: '800000000' },
+          {
+            fiscalDateEnding: '2025-12-27', reportedCurrency: 'USD', totalRevenue: '1000000000',
+            operatingIncome: '200000000', incomeBeforeTax: '180000000', incomeTaxExpense: '36000000',
+            depreciationAndAmortization: '50000000',
+          },
+        ],
+      },
+      BALANCE_SHEET: {
+        annualReports: [{
+          fiscalDateEnding: '2025-12-27', reportedCurrency: 'USD',
+          shortLongTermDebtTotal: '300000000', cashAndCashEquivalentsAtCarryingValue: '100000000',
+        }],
+      },
+      CASH_FLOW: {
+        annualReports: [{
+          fiscalDateEnding: '2025-12-27', reportedCurrency: 'USD', capitalExpenditures: '60000000',
+        }],
+      },
+    })
+    const company = await loadProviderCompany(source, 'REAL', 0)
+    expect(company.dcfMissing).toEqual([])
+    expect(company.dcf).not.toBeNull()
+  })
+
+  it('withholds the DCF when prior-year income is reported in another currency', async () => {
+    stub({
+      INCOME_STATEMENT: {
+        annualReports: [
+          { fiscalDateEnding: '2024-12-31', reportedCurrency: 'EUR', totalRevenue: '800000000' },
+          {
+            fiscalDateEnding: '2025-12-31', reportedCurrency: 'USD', totalRevenue: '1000000000',
+            operatingIncome: '200000000', incomeBeforeTax: '180000000', incomeTaxExpense: '36000000',
+            depreciationAndAmortization: '50000000',
+          },
+        ],
+      },
+    })
+    const company = await loadProviderCompany(source, 'REAL', 0)
+    expect(company.dcf).toBeNull()
+    expect(company.dcfMissing).toContain('statements in the same currency as the share price')
+  })
+
   it('withholds the DCF when the latest statements do not cover the income fiscal period', async () => {
     stub({
       BALANCE_SHEET: {
@@ -180,6 +245,23 @@ describe('loadProviderCompany', () => {
     expect(mock).toHaveBeenCalledTimes(5)
     await vi.advanceTimersByTimeAsync(4000)
     await expired
+  })
+
+  it('prunes expired cache entries when writing a successful refresh', async () => {
+    const mock = stub()
+    await loadProviderCompany(source, 'REAL', 0)
+    const cache = JSON.parse(localStorage.getItem('pw.research.fundamentalsCache')!)
+    cache.REAL.savedAt -= 25 * 3600 * 1000
+    cache.RETAINED = { savedAt: Date.now(), company: cache.REAL.company }
+    localStorage.setItem('pw.research.fundamentalsCache', JSON.stringify(cache))
+
+    await loadProviderCompany(source, 'OTHER', 0)
+
+    const refreshedCache = JSON.parse(localStorage.getItem('pw.research.fundamentalsCache')!)
+    expect(refreshedCache).not.toHaveProperty('REAL')
+    expect(refreshedCache).toHaveProperty('RETAINED')
+    expect(refreshedCache.OTHER.company.symbol).toBe('OTHER')
+    expect(mock).toHaveBeenCalledTimes(8)
   })
 
   it('ignores a damaged cache', async () => {
