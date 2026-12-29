@@ -22,6 +22,7 @@ import {
 import { dividendPortfolio } from '../dividends'
 import { exposureMap } from '../macro'
 import { formatCurrency, formatNumber, formatPercent, NOT_AVAILABLE } from '../format'
+import { baseCurrency, recordTransactions, TRANSACTION_LABELS } from '../ledger'
 import { getCompany } from '../universe'
 import { DataTable, Disclaimer, MetricGrid, Panel } from './primitives'
 import { assetClassFor } from './assetClass'
@@ -61,7 +62,11 @@ export function PortfolioView({
   const totalValue = holdings.reduce((sum, holding) => sum + holding.value, 0)
   const metrics = riskMetrics(holdings)
   const conc = concentration(holdings)
-  const matrix = correlationMatrix(portfolio.positions.map((position) => position.ticker))
+  const unpriced = portfolio.positions.map((position) => position.ticker).filter((entry) => !getCompany(entry))
+  const matrix = correlationMatrix(
+    portfolio.positions.map((position) => position.ticker).filter((entry) => !unpriced.includes(entry)),
+  )
+  const currency = baseCurrency(portfolio)
   const stress = runStressTests(holdings)
   const heatMap = riskHeatMap(holdings, metrics)
   const target = targetAllocation(profile, includeAlternatives)
@@ -100,18 +105,7 @@ export function PortfolioView({
       quantity,
       price,
     }
-    const existing = portfolio.positions.find((position) => position.ticker === symbol)
-    onChangePortfolio({
-      ...portfolio,
-      positions: existing
-        ? portfolio.positions.map((position) =>
-            position.ticker === symbol
-              ? { ...position, quantity: position.quantity + quantity }
-              : position,
-          )
-        : [...portfolio.positions, { ticker: symbol, quantity }],
-      transactions: [...portfolio.transactions, transaction],
-    })
+    onChangePortfolio(recordTransactions(portfolio, [transaction]))
     setTicker('')
     setQuantity(0)
     setStatus(`${symbol} added.`)
@@ -122,8 +116,8 @@ export function PortfolioView({
       <Panel title={portfolio.name} subtitle="Positions, cash and benchmark">
         <MetricGrid
           items={[
-            { label: 'Total value', value: formatCurrency(totalValue, 'USD', 0) },
-            { label: 'Cash', value: formatCurrency(portfolio.cash, 'USD', 0) },
+            { label: 'Total value', value: formatCurrency(totalValue, currency, 0) },
+            { label: 'Cash', value: formatCurrency(portfolio.cash, currency, 0) },
             { label: 'Positions', value: String(portfolio.positions.length) },
             { label: 'Transactions', value: String(portfolio.transactions.length) },
           ]}
@@ -171,6 +165,12 @@ export function PortfolioView({
             {status}
           </p>
         )}
+        {unpriced.length > 0 ? (
+          <p className="empty">
+            No sample data for: {unpriced.join(', ')}. These holdings are left out of every figure on this page. See
+            Accounts &amp; Tax for their value, performance and tax lots.
+          </p>
+        ) : null}
         <DataTable
           caption="Current positions"
           columns={['Ticker', 'Quantity', 'Price', 'Value', 'Weight', 'Sector', 'Currency', '']}
@@ -184,7 +184,7 @@ export function PortfolioView({
                   {holding.ticker}
                 </button>
               ),
-              formatNumber(holding.quantity, 0),
+              formatNumber(holding.quantity, Number.isInteger(holding.quantity) ? 0 : 4),
               formatNumber(holding.price),
               formatNumber(holding.value, 0),
               formatPercent(holding.weight * 100),
@@ -532,8 +532,8 @@ export function PortfolioView({
             cells: [
               transaction.date,
               transaction.ticker,
-              transaction.type,
-              formatNumber(transaction.quantity, 0),
+              TRANSACTION_LABELS[transaction.type],
+              formatNumber(transaction.quantity, Number.isInteger(transaction.quantity) ? 0 : 4),
               formatNumber(transaction.price),
             ],
           }))}

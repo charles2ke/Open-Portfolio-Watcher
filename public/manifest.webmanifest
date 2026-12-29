@@ -1,0 +1,11 @@
+{
+  "name": "Portfolio Watcher",
+  "short_name": "Portfolio",
+  "description": "Investment research, portfolio analysis and price alerts that stay on your device.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#4f46e5",
+  "icons": [{ "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

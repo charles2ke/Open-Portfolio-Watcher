@@ -29,5 +29,6 @@ export const STORAGE_KEYS = {
   user: 'pw.user',
   watches: 'pw.watches',
   alertState: 'pw.alertState',
+  lastQuotes: 'pw.lastQuotes',
   theme: 'pw.theme',
 } as const

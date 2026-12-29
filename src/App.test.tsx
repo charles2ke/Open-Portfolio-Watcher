@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { navigate } from './lib/navigation'
+import { encryptBackup, collectBackup } from './research/backup'
 import { STORAGE_KEYS, writeJSON } from './lib/storage'
 import type { Watch } from './lib/types'
 
@@ -56,6 +57,21 @@ describe('App', () => {
     await openPriceAlerts()
     await waitFor(() => expect(screen.getByTestId('ticker-MSFT')).toBeInTheDocument())
     await waitFor(() => expect(screen.getAllByRole('status').length).toBeGreaterThan(0))
+  })
+
+  it('reloads every module after a backup is restored', async () => {
+    writeJSON(STORAGE_KEYS.watches, [watch])
+    const file = await encryptBackup(collectBackup(), 'correct horse battery', '2026-01-01T00:00:00.000Z')
+    localStorage.clear()
+    await signInAsGuest()
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await userEvent.upload(screen.getByLabelText('Backup file'), new File([file], 'b.json', { type: 'application/json' }))
+    await userEvent.type(screen.getByLabelText('Backup passphrase'), 'correct horse battery')
+    await userEvent.click(screen.getByRole('button', { name: 'Open backup' }))
+    await userEvent.click(await screen.findByRole('button', { name: /Replace my data/ }))
+    expect(await screen.findByText('Backup restored.')).toBeInTheDocument()
+    await openPriceAlerts()
+    expect(screen.getByTestId('ticker-MSFT')).toBeInTheDocument()
   })
 
   it('wipes the stored watchlist on sign out', async () => {

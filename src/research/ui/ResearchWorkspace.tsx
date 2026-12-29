@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { MODULES, type ModuleId } from './modules'
 import { GlobalSearch } from './GlobalSearch'
+import { AccountsView } from './AccountsView'
 import { DashboardView } from './DashboardView'
 import { DiscoverView } from './DiscoverView'
 import { CompanyView } from './CompanyView'
+import { ProviderCompanyView } from './ProviderCompanyView'
 import { PortfolioView } from './PortfolioView'
 import { MacroView } from './MacroView'
 import { WatchlistsView } from './WatchlistsView'
 import { ReportsView } from './ReportsView'
 import { SettingsView } from './SettingsView'
+import { resolveFundamentalsSource } from '../fundamentalsProviders'
 import { buildHoldings } from '../risk'
 import { defaultRules, evaluateRules, type AlertRule } from '../researchAlerts'
 import { createReport } from '../reports'
@@ -35,8 +38,19 @@ import type { SavedScreen } from '../screener'
 import type { InvestorProfile, Portfolio, ResearchReport, ResearchWatchlist } from '../types'
 
 /** The research platform shell: navigation, global search and every module. */
-export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
-  const [module, setModule] = useState<ModuleId>('alerts')
+export function ResearchWorkspace({
+  alertsSlot,
+  initialModule = 'alerts',
+  onRestored,
+}: {
+  alertsSlot: ReactNode
+  initialModule?: ModuleId
+  /** Called after a backup replaced the stored data, so the app can reload it. */
+  onRestored: () => void
+}) {
+  const [module, setModule] = useState<ModuleId>(initialModule)
+  const [source] = useState(() => resolveFundamentalsSource(import.meta.env as Record<string, string | undefined>))
+  const [lookup, setLookup] = useState<string | null>(null)
   const [ticker, setTicker] = useState<string | null>(null)
   const [portfolios, setPortfolios] = useState<Portfolio[]>(() => {
     const stored = loadPortfolios()
@@ -61,7 +75,7 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
   // instead of leaving the reader stranded mid-page at the previous offset.
   useEffect(() => {
     globalThis.scrollTo(0, 0)
-  }, [module, ticker])
+  }, [module, ticker, lookup])
 
   useEffect(() => savePortfolios(portfolios), [portfolios])
   useEffect(() => saveWatchlists(watchlists), [watchlists])
@@ -80,7 +94,25 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
 
   function openCompany(next: string) {
     setTicker(next)
+    setLookup(null)
     setModule('company')
+  }
+
+  function savePortfolio(next: Portfolio) {
+    setPortfolios((current) =>
+      current.some((entry) => entry.id === next.id)
+        ? current.map((entry) => (entry.id === next.id ? next : entry))
+        : [...current, next],
+    )
+    setPortfolioId(next.id)
+  }
+
+  function undoPortfolio(id: string, previous: Portfolio | undefined) {
+    setPortfolios((current) =>
+      previous
+        ? current.map((entry) => (entry.id === id ? previous : entry))
+        : current.filter((entry) => entry.id !== id),
+    )
   }
 
   function addToWatchlist(watchlistId: string, symbol: string) {
@@ -156,7 +188,20 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
       </nav>
 
       <main className="workspace__main">
-        <GlobalSearch onSelect={openCompany} />
+        <GlobalSearch
+          onSelect={openCompany}
+          lookup={
+            source
+              ? {
+                  label: source.label,
+                  onLookup: (symbol) => {
+                    setLookup(symbol)
+                    setModule('company')
+                  },
+                }
+              : undefined
+          }
+        />
         <h2 className="workspace__title">{MODULES.find((entry) => entry.id === module)?.label}</h2>
 
         {module === 'dashboard' ? (
@@ -180,7 +225,10 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
             onOpenCompany={openCompany}
           />
         ) : null}
-        {module === 'company' ? (
+        {module === 'company' && lookup && source ? (
+          <ProviderCompanyView key={lookup} symbol={lookup} source={source} />
+        ) : null}
+        {module === 'company' && !lookup ? (
           <CompanyView
             ticker={ticker}
             watchlists={watchlists}
@@ -192,12 +240,18 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
           <PortfolioView
             portfolio={portfolio}
             profile={profile}
-            onChangePortfolio={(next) =>
-              setPortfolios((current) => current.map((entry) => (entry.id === next.id ? next : entry)))
-            }
+            onChangePortfolio={savePortfolio}
             onChangeProfile={setProfile}
             onOpenCompany={openCompany}
             onSaveReport={saveReport}
+          />
+        ) : null}
+        {module === 'accounts' ? (
+          <AccountsView
+            portfolio={portfolio}
+            portfolios={portfolios}
+            onSave={savePortfolio}
+            onUndo={undoPortfolio}
           />
         ) : null}
         {module === 'macro' ? <MacroView portfolio={portfolio} /> : null}
@@ -217,7 +271,7 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
         ) : null}
         {module === 'alerts' ? alertsSlot : null}
         {module === 'settings' ? (
-          <SettingsView rules={rules} alerts={alerts} onChangeRules={setRules} />
+          <SettingsView rules={rules} alerts={alerts} onChangeRules={setRules} onRestored={onRestored} />
         ) : null}
       </main>
     </div>

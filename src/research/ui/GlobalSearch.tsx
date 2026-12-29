@@ -1,9 +1,17 @@
 import { useMemo, useState } from 'react'
+import { isValidSymbol, normalizeSymbol } from '../../lib/market'
 import { searchSecurities } from '../universe'
 import type { Security } from '../types'
 
 /** Global security search, available from every module. */
-export function GlobalSearch({ onSelect }: { onSelect: (ticker: string) => void }) {
+export function GlobalSearch({
+  onSelect,
+  lookup,
+}: {
+  onSelect: (ticker: string) => void
+  /** Present when a licensed provider can look up real securities. */
+  lookup?: { label: string; onLookup: (symbol: string) => void }
+}) {
   const [query, setQuery] = useState('')
   const results = useMemo(() => searchSecurities(query), [query])
 
@@ -41,6 +49,18 @@ export function GlobalSearch({ onSelect }: { onSelect: (ticker: string) => void 
             </li>
           ))}
         </ul>
+      ) : null}
+      {lookup && isValidSymbol(query) ? (
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={() => {
+            lookup.onLookup(normalizeSymbol(query))
+            setQuery('')
+          }}
+        >
+          Look up {normalizeSymbol(query)} with {lookup.label}
+        </button>
       ) : null}
       {query.trim().length > 0 && results.length === 0 ? (
         <p className="global-search__empty">No security matches “{query}”.</p>

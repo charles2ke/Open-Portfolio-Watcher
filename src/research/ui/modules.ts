@@ -4,6 +4,7 @@ export type ModuleId =
   | 'discover'
   | 'company'
   | 'portfolio'
+  | 'accounts'
   | 'macro'
   | 'watchlists'
   | 'reports'
@@ -15,6 +16,7 @@ export const MODULES: { id: ModuleId; label: string }[] = [
   { id: 'discover', label: 'Discover' },
   { id: 'company', label: 'Company Research' },
   { id: 'portfolio', label: 'Portfolio' },
+  { id: 'accounts', label: 'Accounts & Tax' },
   { id: 'macro', label: 'Macro' },
   { id: 'watchlists', label: 'Watchlists' },
   { id: 'reports', label: 'Reports' },

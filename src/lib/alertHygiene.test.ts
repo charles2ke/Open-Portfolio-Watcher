@@ -52,6 +52,14 @@ describe('planAlerts', () => {
     ).toEqual(['sent', 'Already', 'quiet', 'Cooling', 'quiet', 'Cooling', 'sent'])
   })
 
+  it('ignores stale and simulated prices, so they neither alert nor re-arm', () => {
+    const sent: AlertState = { 'MSFT:dip:5': { lastSentAt: 0, armed: false } }
+    const crossed = { MSFT: { ...quote(-9), fallback: 'Stale' } }
+    const inside = { MSFT: { ...quote(0), fallback: 'Stale' } }
+    expect(evaluateWatches([watch], crossed)).toEqual([])
+    expect(planAlerts([watch], [], inside, sent, at('10:00')).state).toEqual(sent)
+  })
+
   it('does not re-send while the price stays outside the threshold', () => {
     expect(replay({ ...watch, cooldownMinutes: 0 }, [['10:00', -6], ['15:00', -6]])).toEqual([
       'sent',

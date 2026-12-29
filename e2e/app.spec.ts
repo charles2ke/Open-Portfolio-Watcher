@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
@@ -11,6 +12,27 @@ async function signInAsGuest(page: Page) {
 async function openModule(page: Page, name: string) {
   await page.getByRole('navigation', { name: 'Research modules' }).getByRole('button', { name, exact: true }).click()
   await expect(page.getByRole('heading', { level: 2, name })).toBeVisible()
+}
+
+const BROKER_CSV = [
+  'Date,Type,Ticker,Quantity,Price,Fee',
+  '2025-01-02,Buy,REAL,10,100,5',
+  '2025-03-03,Buy,REAL,10,120,5',
+  '2025-06-02,Sell,REAL,12,150,6',
+  '31/31/2025,Buy,REAL,1,1,0',
+].join('\n')
+
+async function importTrades(page: Page) {
+  await page.getByLabel('CSV file').setInputFiles({ name: 'trades.csv', mimeType: 'text/csv', buffer: Buffer.from(BROKER_CSV) })
+}
+
+async function openTab(page: Page, name: string) {
+  await page.getByRole('tab', { name, exact: true }).click()
+}
+
+async function expectNoOverflow(page: Page, name: string) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(overflow, `${name} overflows horizontally`).toBeLessThanOrEqual(0)
 }
 
 async function openPriceAlerts(page: Page) {
@@ -200,6 +222,7 @@ test.describe('Portfolio Watcher', () => {
       'Discover',
       'Company Research',
       'Portfolio',
+      'Accounts & Tax',
       'Macro',
       'Watchlists',
       'Reports',
@@ -223,5 +246,109 @@ test.describe('Portfolio Watcher', () => {
     await expect.poll(() => page.evaluate(() => globalThis.scrollY)).toBeGreaterThan(0)
     await openModule(page, 'Portfolio')
     await expect.poll(() => page.evaluate(() => globalThis.scrollY)).toBe(0)
+  })
+
+  test('imports a broker file, applies a split and a dividend, and exports the tax report', async ({ page }, testInfo) => {
+    const shot = (name: string) => page.screenshot({ path: `test-results/screenshots/${testInfo.project.name}-${name}.png`, fullPage: true })
+    await signInAsGuest(page)
+    await page.getByRole('button', { name: 'New portfolio' }).click()
+    await openModule(page, 'Accounts & Tax')
+    await importTrades(page)
+    await expect(page.getByText('3 new, 0 already recorded, 1 with errors.')).toBeVisible()
+    await expectNoOverflow(page, 'Import')
+    await shot('import-preview')
+    await page.getByRole('button', { name: 'Import 3 transactions' }).click()
+    await expect(page.getByRole('status')).toContainText('3 transactions imported')
+    await importTrades(page)
+    await expect(page.getByText('0 new, 3 already recorded, 1 with errors.')).toBeVisible()
+
+    await openTab(page, 'Activity')
+    await page.getByLabel('Date', { exact: true }).fill('2025-07-01')
+    await page.getByLabel('Security', { exact: true }).fill('REAL')
+    await page.getByLabel('New shares per share held').fill('2')
+    await page.getByRole('button', { name: 'Record', exact: true }).click()
+    await page.getByRole('combobox', { name: 'Activity' }).selectOption('dividend')
+    await page.getByLabel('Security', { exact: true }).fill('REAL')
+    await page.getByLabel('Total amount').fill('40')
+    await page.getByRole('button', { name: 'Record', exact: true }).click()
+    const history = page.getByRole('table', { name: 'Account history' })
+    await expect(history).toContainText('2 new per share held')
+    await expect(history).toContainText('40.00')
+    await expectNoOverflow(page, 'Activity')
+    await shot('activity')
+
+    await openTab(page, 'Tax report')
+    // FIFO: 12 x 150 - 6 fee - (10 x 100 + 5) - 2 x 120.5 = 548
+    await expect(page.getByText('548.00').first()).toBeVisible()
+    await expectNoOverflow(page, 'Tax report')
+    await shot('tax-report')
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export CSV' }).click()
+    expect(await readFile(await (await download).path(), 'utf8')).toContain('548')
+    const popup = page.waitForEvent('popup')
+    await page.getByRole('button', { name: 'Export PDF' }).click()
+    await expect((await popup).locator('body')).toContainText('548')
+
+    for (const name of ['Performance', 'Net worth', 'Planning']) {
+      await openTab(page, name)
+      await expectNoOverflow(page, name)
+      await shot(name.toLowerCase().replace(' ', '-'))
+    }
+  })
+
+  test('restores an encrypted backup after site data is cleared', async ({ page }) => {
+    await signInAsGuest(page)
+    await openPriceAlerts(page)
+    await page.getByLabel('Ticker symbol').fill('AAPL')
+    await page.getByLabel('Email address').fill('trader@example.com')
+    await page.getByRole('button', { name: 'Add to watchlist' }).click()
+    await openModule(page, 'Accounts & Tax')
+    await importTrades(page)
+    await page.getByRole('button', { name: 'Import 3 transactions' }).click()
+    await openModule(page, 'Portfolio')
+    await page.getByRole('button', { name: 'Save risk report' }).click()
+    await openModule(page, 'Discover')
+    await openModule(page, 'Settings')
+    const stored = () =>
+      page.evaluate(() =>
+        Object.fromEntries(
+          Object.entries(localStorage).filter(([key]) => /watches|portfolios|reports|screens|watchlists/.test(key)),
+        ),
+      )
+    const before = await stored()
+    expect(Object.keys(before).length).toBeGreaterThanOrEqual(4)
+
+    await page.getByLabel('New passphrase').fill('correct horse battery')
+    await page.getByLabel('Repeat passphrase').fill('correct horse battery')
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export backup' }).click()
+    const contents = await readFile(await (await download).path())
+    expect(contents.toString()).not.toContain('trader@example.com')
+
+    await page.evaluate(() => localStorage.clear())
+    await page.goto('about:blank')
+    await signInAsGuest(page)
+    await openModule(page, 'Settings')
+    await page.getByLabel('Backup file').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: contents })
+    await page.getByLabel('Backup passphrase').fill('correct horse battery')
+    await page.getByRole('button', { name: 'Open backup' }).click()
+    await expect(page.getByText(/This backup has/)).toBeVisible()
+    await page.screenshot({ path: 'test-results/screenshots/backup-restore.png', fullPage: true })
+    await page.getByRole('button', { name: 'Replace my data with this backup' }).click()
+    await expect(page.getByText('Backup restored.')).toBeVisible()
+    const after = await stored()
+    for (const [key, value] of Object.entries(before)) expect(JSON.parse(after[key])).toEqual(JSON.parse(value))
+    await openPriceAlerts(page)
+    await expect(page.getByTestId('ticker-AAPL')).toBeVisible()
+  })
+
+  test('opens offline after the first visit', async ({ page, context }) => {
+    await page.goto('/')
+    await page.evaluate(() => navigator.serviceWorker.ready)
+    await context.setOffline(true)
+    await page.reload()
+    await expect(page.getByRole('button', { name: /guest/i })).toBeVisible()
+    await page.getByRole('button', { name: /guest/i }).click()
+    await expect(page.getByTestId('setup-page')).toBeVisible()
   })
 })

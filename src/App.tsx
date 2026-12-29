@@ -34,6 +34,7 @@ export default function App() {
   const [deliveries, setDeliveries] = useState<Record<string, AlertDelivery>>({})
   const alertState = useRef<AlertState>({})
   const session = useRef(0)
+  const [restored, setRestored] = useState(0)
 
   useEffect(() => {
     applyTheme(theme)
@@ -77,8 +78,17 @@ export default function App() {
     setQuotes({})
     setDeliveries({})
     setSetupComplete(false)
+    setRestored(0)
     alertState.current = {}
     session.current += 1
+  }, [])
+
+  const handleRestored = useCallback(() => {
+    setWatches(loadWatches())
+    setTheme(initialTheme())
+    setDeliveries({})
+    // Remounts the workspace so that every module reads the restored data.
+    setRestored((value) => value + 1)
   }, [])
 
   const handleSetupComplete = useCallback(() => {
@@ -134,7 +144,15 @@ export default function App() {
         onToggleTheme={() => setTheme((current) => nextTheme(current))}
         onSignOut={handleSignOut}
       />
+      {restored > 0 ? (
+        <p className="status" role="status">
+          Backup restored.
+        </p>
+      ) : null}
       <ResearchWorkspace
+        key={restored}
+        initialModule={restored > 0 ? 'settings' : undefined}
+        onRestored={handleRestored}
         alertsSlot={
           <div className="layout">
             <div className="layout__side">

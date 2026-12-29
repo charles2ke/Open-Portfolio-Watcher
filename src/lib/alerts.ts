@@ -90,6 +90,7 @@ export function evaluateTargets(watch: Watch, quote: Quote): TriggeredAlert[] {
   return alerts
 }
 
+/** Every alert the live quotes trigger. Stale and simulated prices never trigger one. */
 export function evaluateWatches(
   watches: Watch[],
   quotes: Record<string, Quote | undefined>,
@@ -97,7 +98,7 @@ export function evaluateWatches(
   const alerts: TriggeredAlert[] = []
   for (const watch of watches) {
     const quote = quotes[watch.symbol]
-    if (!quote) continue
+    if (!quote || quote.fallback) continue
     const alert = evaluateWatch(watch, quote)
     if (alert) alerts.push(alert)
     alerts.push(...evaluateTargets(watch, quote))

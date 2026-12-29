@@ -58,6 +58,7 @@ export function TickerCard({ watch, quote, deliveries = {}, onRemove }: Props) {
               {positive ? '▲' : '▼'} {Math.abs(quote.changePercent).toFixed(2)}%
             </span>
           </div>
+          {quote.fallback ? <p className="ticker__meta">{quote.fallback} Alerts are paused.</p> : null}
           <Sparkline
             series={quote.series}
             positive={positive}

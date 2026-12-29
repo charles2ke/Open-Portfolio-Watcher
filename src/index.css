@@ -821,6 +821,11 @@ h3 {
   gap: 0.6rem;
 }
 
+.filters label {
+  /* Keeps a select with long options inside its column. */
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .filters label,
 .filters__row label {
   display: grid;

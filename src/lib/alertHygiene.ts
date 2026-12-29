@@ -63,11 +63,12 @@ export function planAlerts(
 
   for (const watch of watches) {
     const cooldownMs = (watch.cooldownMinutes ?? DEFAULT_COOLDOWN_MINUTES) * MINUTE_MS
+    const quote = quotes[watch.symbol]
     for (const key of watchAlertKeys(watch)) {
       const entry = previous[key] as AlertStateEntry | undefined
       const alert = active.get(key)
       if (!alert) {
-        if (entry) state[key] = { ...entry, armed: entry.armed || quotes[watch.symbol] !== undefined }
+        if (entry) state[key] = { ...entry, armed: entry.armed || (quote !== undefined && !quote.fallback) }
         continue
       }
       const hold = (list: AlertDelivery[], detail: string) => {

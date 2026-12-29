@@ -49,6 +49,11 @@ describe('PortfolioView', () => {
     expect(increased.positions.find((position) => position.ticker === 'ARCL')?.quantity).toBe(325)
   })
 
+  it('shows fractional shares without rounding them away', () => {
+    renderView({ positions: [{ ticker: 'ARCL', quantity: 1.25 }] })
+    expect(screen.getByText('1.2500')).toBeInTheDocument()
+  })
+
   it('removes a position, opens a company and edits cash and benchmark', async () => {
     const { onChangePortfolio, onOpenCompany } = renderView()
     await userEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0])

@@ -1,4 +1,5 @@
 import type { Quote } from './types'
+import { STORAGE_KEYS, readJSON, writeJSON } from './storage'
 import { percentChange, roundTo } from './numbers'
 import { resolveQuoteSource } from './quoteProviders'
 
@@ -71,14 +72,32 @@ export async function fetchLiveQuote(symbol: string): Promise<Quote | null> {
   }
 }
 
+interface KnownQuote {
+  quote: Quote
+  /** When it was received (epoch milliseconds). */
+  at: number
+}
+
 /**
  * Fetches a quote from the configured market data integration (Finnhub, Alpha
- * Vantage or a self-hosted quote API). Falls back to the deterministic
- * synthetic series whenever no integration is configured or the request fails,
- * so the static site always renders data.
+ * Vantage or a self-hosted quote API). Without one it returns the deterministic
+ * synthetic series. When a configured integration fails it returns the last
+ * known price, or the synthetic series, marked as a `fallback` so that it is
+ * labelled and never triggers an alert.
  */
 export async function fetchQuote(symbol: string, seedOffset = 0): Promise<Quote> {
-  return (await fetchLiveQuote(symbol)) ?? syntheticQuote(symbol, seedOffset)
+  const live = await fetchLiveQuote(symbol)
+  if (live) {
+    const known = readJSON<Record<string, KnownQuote>>(STORAGE_KEYS.lastQuotes, {})
+    writeJSON(STORAGE_KEYS.lastQuotes, { ...known, [live.symbol]: { quote: live, at: Date.now() } })
+    return live
+  }
+  const synthetic = syntheticQuote(symbol, seedOffset)
+  if (!resolveQuoteSource(import.meta.env as Record<string, string | undefined>)) return synthetic
+  const last = readJSON<Record<string, KnownQuote | undefined>>(STORAGE_KEYS.lastQuotes, {})[synthetic.symbol]
+  return last
+    ? { ...last.quote, fallback: `Stale: last known price from ${new Date(last.at).toLocaleString()}.` }
+    : { ...synthetic, fallback: 'Simulated price: the quote provider could not be reached.' }
 }
 
 /** Converts a price series into an SVG polyline path within a viewbox. */

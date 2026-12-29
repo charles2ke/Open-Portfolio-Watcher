@@ -11,6 +11,7 @@ import {
 } from './market'
 
 afterEach(() => {
+  localStorage.clear()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
@@ -93,24 +94,33 @@ describe('fetchQuote', () => {
   it('falls back when the response is not ok', async () => {
     vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }))
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
   })
 
   it('falls back when the payload is incomplete', async () => {
     vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }))
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
 
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 10, series: [] }) }),
     )
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
   })
 
   it('falls back when the request throws', async () => {
     vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
+  })
+
+  it('labels the last known price as stale when the provider stops answering', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 120, series: [100, 120] }) }))
+    const live = await fetchQuote('MSFT')
+    expect(live.fallback).toBeUndefined()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    expect(await fetchQuote('msft')).toEqual({ ...live, fallback: expect.stringContaining('Stale') })
   })
 })

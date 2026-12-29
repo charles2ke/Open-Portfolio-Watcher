@@ -39,6 +39,8 @@ export interface Quote {
   changePercent: number
   currency: string
   series: number[]
+  /** Set when the configured provider failed and this is not a current price. */
+  fallback?: string
 }
 
 export interface TriggeredAlert {

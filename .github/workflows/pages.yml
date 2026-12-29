@@ -32,6 +32,8 @@ jobs:
           VITE_QUOTE_API_URL: ${{ vars.VITE_QUOTE_API_URL }}
           VITE_MARKET_PROVIDER: ${{ vars.VITE_MARKET_PROVIDER }}
           VITE_MARKET_API_KEY: ${{ vars.VITE_MARKET_API_KEY }}
+          VITE_FUNDAMENTALS_PROVIDER: ${{ vars.VITE_FUNDAMENTALS_PROVIDER }}
+          VITE_FUNDAMENTALS_API_KEY: ${{ vars.VITE_FUNDAMENTALS_API_KEY }}
           VITE_ALERT_WEBHOOK_URL: ${{ vars.VITE_ALERT_WEBHOOK_URL }}
         run: npm run build
       - name: Add a SPA fallback

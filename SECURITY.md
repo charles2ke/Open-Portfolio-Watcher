@@ -37,6 +37,10 @@ The app is a browser-only client with no backend of its own:
   compiled JavaScript. Market-data keys must be read-only quote keys — or, better, kept in a proxy
   behind `VITE_QUOTE_API_URL`. Email, SMS and WhatsApp provider credentials must live only in the
   alert relay.
+- **Backups.** The export is encrypted with AES-256-GCM and a key derived from the user's passphrase by
+  PBKDF2-SHA-256. Its strength depends on that passphrase. A restore validates the contents before it
+  writes anything, and never includes the session or API keys.
+- **Offline cache.** The service worker stores only the page and its static files, never API responses.
 - **HTTPS only.** The configured quote API and alert webhook are ignored unless they are HTTPS (or
   a same-origin path), so watchlist data never travels in the clear.
 - **Defence in depth in the browser.** The built page ships a Content-Security-Policy meta tag

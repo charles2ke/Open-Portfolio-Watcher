@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ResearchWorkspace } from './ResearchWorkspace'
 import { RESEARCH_KEYS } from '../store'
 
 function renderWorkspace() {
-  render(<ResearchWorkspace alertsSlot={<p>Legacy price alerts</p>} />)
+  render(<ResearchWorkspace alertsSlot={<p>Legacy price alerts</p>} onRestored={vi.fn()} />)
 }
 
 async function openModule(name: string) {
@@ -111,5 +111,40 @@ describe('ResearchWorkspace', () => {
     localStorage.setItem(RESEARCH_KEYS.watchlists, '[]')
     renderWorkspace()
     expect(screen.getByRole('option', { name: 'Core portfolio' })).toBeInTheDocument()
+  })
+
+  it('imports into the current or a new account and undoes only that account', async () => {
+    renderWorkspace()
+    const upload = async (ticker: string) => {
+      const csv = 'Date,Type,Ticker,Quantity,Price\n2025-01-02,Buy,' + ticker + ',1.5,100'
+      await userEvent.upload(screen.getByLabelText('CSV file'), new File([csv], 't.csv', { type: 'text/csv' }))
+      await screen.findByText(/1 new/)
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'New portfolio' }))
+    await openModule('Accounts & Tax')
+    await upload('REAL')
+    await userEvent.click(screen.getByRole('button', { name: 'Import 1 transaction' }))
+    await openModule('Portfolio')
+    expect(screen.getByText(/No sample data for: REAL/)).toBeInTheDocument()
+    expect(screen.getAllByText('1.5000').length).toBeGreaterThan(0)
+
+    await openModule('Accounts & Tax')
+    await upload('OTHR')
+    await userEvent.selectOptions(screen.getByLabelText('Import into'), 'new')
+    await userEvent.type(screen.getByLabelText('Account name'), 'Euro')
+    await userEvent.click(screen.getByRole('button', { name: 'Import 1 transaction' }))
+    expect(screen.getAllByRole('option', { name: 'Euro' }).length).toBeGreaterThan(0)
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.queryByRole('option', { name: 'Euro' })).toBeNull()
+
+    await openModule('Accounts & Tax')
+    await userEvent.selectOptions(screen.getByLabelText('Portfolio'), 'Portfolio 2')
+    await userEvent.click(screen.getByRole('tab', { name: 'Activity' }))
+    await userEvent.type(screen.getByLabelText('Security'), 'REAL')
+    await userEvent.type(screen.getByLabelText('New shares per share held'), '2')
+    await userEvent.click(screen.getByRole('button', { name: 'Record' }))
+    expect(screen.getByText('2 new per share held')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.queryByText('2 new per share held')).toBeNull()
   })
 })
