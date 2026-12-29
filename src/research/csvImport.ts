@@ -401,7 +401,7 @@ function fingerprint(transaction: Transaction, base: string): string {
     transaction.fee ?? 0,
     transactionCurrency(transaction, base),
     transactionRate(transaction, base),
-    transaction.ratio ?? null,
+    transaction.type === 'ticker-change' ? null : transaction.ratio ?? null,
     transaction.newTicker ?? null,
     transaction.costShare ?? null,
   ])
@@ -480,7 +480,7 @@ export function previewImport(
 }
 
 /** Securities, with any linked by corporate actions, that the new rows would leave shorter of shares. */
-function oversoldTickers(portfolio: Portfolio, added: Transaction[]): Set<string> {
+export function oversoldTickers(portfolio: Portfolio, added: Transaction[]): Set<string> {
   const { history, from } = replayBasis(portfolio)
   const shortfalls = (transactions: Transaction[]) => {
     const found = new Map<string, number>()

@@ -225,7 +225,7 @@ export interface Transaction {
   currency?: string
   /** Units of the portfolio's base currency per unit of `currency` on the trade date. */
   fxRate?: number
-  /** New shares received per share held, for corporate actions. */
+  /** New shares received per share held; ticker changes always preserve quantity. */
   ratio?: number
   /** Resulting security of a ticker change, merger or spin-off. */
   newTicker?: string

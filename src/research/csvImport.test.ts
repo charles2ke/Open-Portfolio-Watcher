@@ -91,6 +91,33 @@ describe('value parsing', () => {
 })
 
 describe('previewImport', () => {
+  it.each(['2', '-2'])('preserves shares despite a mapped ratio for ticker changes (%s)', (ratio) => {
+    const result = preview([
+      'Date,Type,Ticker,Quantity,Price,Ratio,New ticker',
+      `2024-01-02,ticker change,OLD,,,${ratio},NEW`,
+    ].join('\n'), 'generic', account({ positions: [{ ticker: 'OLD', quantity: 10 }] }))
+    expect(result.errors).toBe(0)
+    expect(result.added[0]).toMatchObject({
+      type: 'ticker-change',
+      ticker: 'OLD',
+      newTicker: 'NEW',
+    })
+    if (ratio === '2') expect(result.added[0].ratio).toBe(2)
+    expect(applyImport(account({ positions: [{ ticker: 'OLD', quantity: 10 }] }), result.added, false).positions)
+      .toEqual([{ ticker: 'NEW', quantity: 10 }])
+  })
+
+  it('detects duplicate ticker changes even when their ignored ratios differ', () => {
+    const change = {
+      id: 'existing', date: '2024-01-02', ticker: 'OLD', type: 'ticker-change' as const,
+      quantity: 0, price: 0, newTicker: 'NEW', ratio: 3,
+    }
+    const csv = 'Date,Type,Ticker,Quantity,Price,Ratio,New ticker\n2024-01-02,ticker change,OLD,,,2,NEW'
+    const result = preview(csv, 'generic', account({ transactions: [change] }))
+    expect(result.duplicates).toBe(1)
+    expect(result.added).toEqual([])
+  })
+
   it('rejects a fee too large to represent before importing', () => {
     const fee = '9'.repeat(310)
     const result = preview(`Date,Type,Ticker,Quantity,Price,Fee\n2024-01-02,Buy,ACME,1,1,${fee}`)

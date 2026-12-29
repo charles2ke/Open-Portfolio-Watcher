@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { previewImport } from '../csvImport'
 import { ImportPanel } from './ImportPanel'
 import type { Portfolio, Transaction } from '../types'
+
+vi.mock('../csvImport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../csvImport')>()
+  return { ...actual, previewImport: vi.fn(actual.previewImport) }
+})
 
 const fill: Transaction = {
   id: 'existing',
@@ -69,6 +75,81 @@ describe('ImportPanel duplicate opt-in', () => {
     expect(imported.positions).toEqual([{ ticker: 'REAL', quantity: 20 }])
     expect(onImport.mock.calls[0][1]).toBe('1 transaction imported into Broker.')
     expect(include).not.toBeChecked()
+  })
+
+  describe('ImportPanel preview memoization', () => {
+    it('does not reparse when changing the new account name or cash option', async () => {
+      const onImport = vi.fn()
+      render(<ImportPanel portfolio={account(fill)} onImport={onImport} />)
+      await upload('Date,Type,Ticker,Quantity,Price\n2024-01-02,Buy,REAL,10,100')
+      fireEvent.change(screen.getByLabelText('Import into'), { target: { value: 'new' } })
+      const calls = vi.mocked(previewImport).mock.calls.length
+
+      fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'New broker' } })
+      fireEvent.click(screen.getByLabelText(/update the account’s cash balance/))
+      expect(previewImport).toHaveBeenCalledTimes(calls)
+      fireEvent.click(screen.getByRole('button', { name: 'Import 1 transaction' }))
+      expect(onImport.mock.calls[0][0]).toMatchObject({ name: 'New broker', cash: -1000 })
+      expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+    })
+
+    it('recomputes for mapping, duplicate selection, target, currency, portfolio and file changes', async () => {
+      const portfolio = account(fill)
+      const { rerender } = render(<ImportPanel portfolio={portfolio} onImport={vi.fn()} />)
+      await upload('Date,Type,Ticker,Quantity,Price\n2024-01-02,Buy,REAL,10,100')
+
+      let calls = vi.mocked(previewImport).mock.calls.length
+      fireEvent.change(screen.getByLabelText('Decimal separator'), { target: { value: ',' } })
+      expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+
+      calls = vi.mocked(previewImport).mock.calls.length
+      fireEvent.click(screen.getByLabelText(/Include rows matching recorded transactions/))
+      expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+      expect(screen.getByText('1 transaction selected for import.')).toBeInTheDocument()
+
+      calls = vi.mocked(previewImport).mock.calls.length
+      rerender(<ImportPanel portfolio={{ ...portfolio, transactions: [], positions: [] }} onImport={vi.fn()} />)
+      expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+      expect(screen.getByText(/1 new, 0 already recorded/)).toBeInTheDocument()
+
+      calls = vi.mocked(previewImport).mock.calls.length
+      fireEvent.change(screen.getByLabelText('Import into'), { target: { value: 'new' } })
+      expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+      calls = vi.mocked(previewImport).mock.calls.length
+      fireEvent.change(screen.getByLabelText('Account currency'), { target: { value: 'EUR' } })
+      expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+
+      calls = vi.mocked(previewImport).mock.calls.length
+      const contents = 'Date,Type,Ticker,Quantity,Price\n2024-01-02,Buy,OTHER,1,1'
+      const file = new File([contents], 'other.csv', { type: 'text/csv' })
+      Object.defineProperty(file, 'text', { value: () => Promise.resolve(contents) })
+      await userEvent.upload(screen.getByLabelText('CSV file'), file)
+      expect(await screen.findByRole('table', { name: 'Import preview' })).toHaveTextContent('OTHER')
+      expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+    })
+
+    it('revalidates dates after the local calendar day changes on a later render', async () => {
+      vi.setSystemTime(new Date(2024, 0, 1, 23, 59))
+      try {
+        const portfolio = account(fill)
+        const onImport = vi.fn()
+        const { rerender } = render(<ImportPanel portfolio={portfolio} onImport={onImport} />)
+        const contents = 'Date,Type,Ticker,Quantity,Price\n2024-01-02,Buy,OTHER,1,1'
+        const file = new File([contents], 'trades.csv', { type: 'text/csv' })
+        Object.defineProperty(file, 'text', { value: () => Promise.resolve(contents) })
+        await userEvent.upload(screen.getByLabelText('CSV file'), file)
+        expect(await screen.findByText(/is in the future/)).toBeInTheDocument()
+
+        const calls = vi.mocked(previewImport).mock.calls.length
+        vi.setSystemTime(new Date(2024, 0, 2, 0, 1))
+        rerender(<ImportPanel portfolio={portfolio} onImport={onImport} />)
+        expect(vi.mocked(previewImport).mock.calls.length).toBeGreaterThan(calls)
+        expect(screen.queryByText(/is in the future/)).not.toBeInTheDocument()
+        expect(screen.getByText(/1 new, 0 already recorded/)).toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 
   it('updates cash and preview warnings when an unrated duplicate is included', async () => {

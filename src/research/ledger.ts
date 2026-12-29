@@ -321,7 +321,8 @@ export function replayLedger(
   }
 
   const reorganise = (transaction: Transaction) => {
-    const { ticker, type, newTicker = ticker, ratio = 1, costShare = 0 } = transaction
+    const { ticker, type, newTicker = ticker, costShare = 0 } = transaction
+    const ratio = type === 'ticker-change' ? 1 : transaction.ratio ?? 1
     const affected = lots.filter((lot) => lot.ticker === ticker)
     if (affected.length === 0) {
       issues.push(`${TRANSACTION_LABELS[type]} on ${transaction.date}: no ${ticker} shares were held, so nothing changed.`)

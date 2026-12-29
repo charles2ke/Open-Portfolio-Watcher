@@ -373,6 +373,14 @@ describe('corporate actions', () => {
     ])
   })
 
+  it.each([2, -2])('preserves shares through a ticker change even with ratio %s', (ratio) => {
+    const { lots } = replay({ type: 'ticker-change', newTicker: 'NEWCO', ratio })
+    expect(lots).toEqual([
+      { ticker: 'NEWCO', acquired: '2023-01-01', quantity: 10, cost: 1000 },
+      { ticker: 'NEWCO', acquired: '2023-02-01', quantity: 10, cost: 2000 },
+    ])
+  })
+
   it('splits cost basis on a spin-off', () => {
     const { lots } = replay({ type: 'spin-off', newTicker: 'KID', ratio: 0.25, costShare: 0.2 })
     expect(lotPositions(lots)).toEqual([
@@ -879,6 +887,8 @@ describe('transaction rules', () => {
     [{ type: 'split', ratio: 2 }, null],
     [{ type: 'split' }, 'ratio'],
     [{ type: 'ticker-change', newTicker: 'NEWCO' }, null],
+    [{ type: 'ticker-change', newTicker: 'NEWCO', ratio: 2 }, null],
+    [{ type: 'ticker-change', newTicker: 'NEWCO', ratio: -2 }, null],
     [{ type: 'ticker-change' }, 'new ticker'],
     [{ type: 'merger', ratio: 1, newTicker: 'ACME' }, 'new ticker'],
     [{ type: 'spin-off', ratio: 1, newTicker: 'KID', costShare: 0.1 }, null],

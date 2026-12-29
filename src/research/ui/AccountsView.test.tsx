@@ -250,6 +250,83 @@ describe('Activity', () => {
     await click('Record')
     expect(screen.getByRole('alert')).toBeInTheDocument()
   })
+
+  it('rejects a backdated ticker change that would oversell a linked security later', async () => {
+    const start: Portfolio = {
+      ...empty,
+      transactions: [
+        { id: 'buy', date: '2024-01-02', ticker: 'REAL', type: 'buy', quantity: 10, price: 100 },
+        { id: 'sell', date: '2024-03-02', ticker: 'REAL', type: 'sell', quantity: 10, price: 100 },
+      ],
+    }
+    show(start)
+    await openTab('Activity')
+    await userEvent.selectOptions(screen.getByLabelText('Activity'), 'ticker-change')
+    fill('Date', '2024-02-02')
+    fill('Security', 'REAL')
+    fill('New security', 'NEXT')
+    await click('Record')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('would leave more shares sold than were held')
+    expect(latest[0].transactions).toEqual(start.transactions)
+    expect(latest[0].cash).toBe(start.cash)
+  })
+
+  it('rejects a backdated sale that makes a later recorded sale oversell without updating cash', async () => {
+    const start: Portfolio = {
+      ...empty,
+      transactions: [
+        { id: 'buy', date: '2024-01-02', ticker: 'REAL', type: 'buy', quantity: 10, price: 100 },
+        { id: 'sell', date: '2024-03-02', ticker: 'REAL', type: 'sell', quantity: 10, price: 100 },
+      ],
+    }
+    show(start)
+    await openTab('Activity')
+    await userEvent.selectOptions(screen.getByLabelText('Activity'), 'sell')
+    fill('Date', '2024-02-02')
+    fill('Security', 'REAL')
+    fill('Shares', '1')
+    fill('Price per share', '50')
+    await click('Record')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('would leave more shares sold than were held')
+    expect(latest[0].transactions).toEqual(start.transactions)
+    expect(latest[0].cash).toBe(start.cash)
+  })
+
+  it('rejects an oversold manual sale against hand-entered holdings without updating cash', async () => {
+    const start = { ...empty, positions: [{ ticker: 'REAL', quantity: 10 }] }
+    show(start)
+    await openTab('Activity')
+    await userEvent.selectOptions(screen.getByLabelText('Activity'), 'sell')
+    fill('Date', '2024-01-02')
+    fill('Security', 'REAL')
+    fill('Shares', '11')
+    fill('Price per share', '50')
+    await click('Record')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('would leave more shares sold than were held')
+    expect(latest[0].positions).toEqual(start.positions)
+    expect(latest[0].transactions).toEqual([])
+    expect(latest[0].cash).toBe(start.cash)
+  })
+
+  it('records a sell covered by a hand-entered holding and updates cash', async () => {
+    const start = { ...empty, positions: [{ ticker: 'REAL', quantity: 10 }] }
+    show(start)
+    await openTab('Activity')
+    await userEvent.selectOptions(screen.getByLabelText('Activity'), 'sell')
+    fill('Date', '2024-01-02')
+    fill('Security', 'REAL')
+    fill('Shares', '1')
+    fill('Price per share', '50')
+    await click('Record')
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(latest[0].positions).toEqual([{ ticker: 'REAL', quantity: 9 }])
+    expect(latest[0].transactions.at(-1)).toMatchObject({ ticker: 'REAL', type: 'sell', quantity: 1 })
+    expect(latest[0].cash).toBe(start.cash + 50)
+  })
 })
 
 describe('Tax report', () => {

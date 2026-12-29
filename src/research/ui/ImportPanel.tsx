@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { newId } from '../../lib/ids'
 import {
   applyImport,
@@ -11,7 +11,7 @@ import {
   previewImport,
   unknownCashEffects,
 } from '../csvImport'
-import { formatNumber } from '../format'
+import { formatNumber, localDate } from '../format'
 import { TRANSACTION_LABELS } from '../ledger'
 import { loadImportMappings, saveImportMapping } from '../store'
 import { InputField, SelectField } from './fields'
@@ -90,23 +90,28 @@ export function ImportPanel({ portfolio, onImport }: Props) {
   }
 
   const isNew = target === NEW_ACCOUNT
-  const account: Portfolio = isNew
-    ? {
-        id: accountId,
-        name: name.trim(),
-        cash: 0,
-        benchmark: portfolio.benchmark,
-        positions: [],
-        transactions: [],
-        currency: currency.trim().toUpperCase(),
-      }
-    : portfolio
+  const accountCurrency = currency.trim().toUpperCase()
+  const newAccount = useMemo<Portfolio>(() => ({
+    id: accountId,
+    name: '',
+    cash: 0,
+    benchmark: portfolio.benchmark,
+    positions: [],
+    transactions: [],
+    currency: accountCurrency,
+  }), [accountId, accountCurrency, portfolio.benchmark])
+  const previewAccount = isNew ? newAccount : portfolio
+  const account = isNew ? { ...newAccount, name: name.trim() } : portfolio
   const missing = IMPORT_FIELDS.filter((field) => field.required && !mapping.columns[field.id])
   const includeDuplicates = table !== null && duplicateSelection?.table === table &&
     duplicateSelection.mapping === mapping && duplicateSelection.accountId === account.id
-  const preview = table && missing.length === 0
-    ? previewImport(table, mapping, account, batchId, undefined, includeDuplicates)
-    : null
+  const today = localDate()
+  const preview = useMemo(
+    () => table && IMPORT_FIELDS.every((field) => !field.required || mapping.columns[field.id])
+      ? previewImport(table, mapping, previewAccount, batchId, today, includeDuplicates)
+      : null,
+    [table, mapping, previewAccount, batchId, today, includeDuplicates],
+  )
   const cashUnknown = preview && moveCash ? unknownCashEffects(account, preview.added) : 0
   const accountReady = account.name !== '' && (!isNew || /^[A-Z]{3}$/.test(currency.trim().toUpperCase()))
 

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { newId } from '../../lib/ids'
 import { normalizeSymbol } from '../../lib/market'
-import { applyImport, unknownCashEffects } from '../csvImport'
+import { applyImport, oversoldTickers, unknownCashEffects } from '../csvImport'
 import { formatNumber } from '../format'
 import { isCorporateAction, TRANSACTION_LABELS, validateTransaction } from '../ledger'
 import { InputField, SelectField } from './fields'
@@ -81,9 +81,15 @@ export function ActivityPanel({ portfolio, today, onRecord }: Props) {
             fxRate: optional(form.fxRate),
           }),
     }
-    const problem =
+    const invalid =
       validateTransaction(transaction) ??
-      (date > today ? 'Future-dated activity cannot be recorded yet.' : null) ??
+      (date > today ? 'Future-dated activity cannot be recorded yet.' : null)
+    const oversold = invalid === null ? oversoldTickers(portfolio, [transaction]) : null
+    const problem =
+      invalid ??
+      (oversold?.has(transaction.ticker) || oversold?.has(transaction.newTicker ?? '')
+        ? `${transaction.ticker} activity would leave more shares sold than were held. Add the earlier purchases or opening position first. Short sales are not supported.`
+        : null) ??
       (moveCash && unknownCashEffects(portfolio, [transaction]) > 0
         ? 'Enter the exchange rate to the account currency, or untick the cash option.'
         : null)
