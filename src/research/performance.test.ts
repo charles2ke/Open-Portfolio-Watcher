@@ -56,6 +56,82 @@ describe('measurePerformance', () => {
     expect(result.reasons.join(' ')).toContain('daily prices')
   })
 
+  it('withholds every return when a manual endpoint price is stale', () => {
+    const portfolio = { ...recordTransactions(account(), [tx({})]), prices: priced(110) }
+    const result = measure(portfolio, '2026-06-01')
+    expect(result).toMatchObject({
+      endValue: 1100,
+      gain: null,
+      timeWeighted: null,
+      moneyWeighted: null,
+      modifiedDietz: null,
+    })
+    expect(result.reasons.join(' ')).toContain('ACME stale (as of 2026-01-01)')
+  })
+
+  it('withholds returns for stale sample prices as well as manual prices', () => {
+    const date = '2025-06-02'
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date, quantity: 1, price: closeOn('ARCL', date)! }),
+    ])
+    const result = measure(portfolio, '2026-09-19')
+    expect(result).toMatchObject({
+      gain: null,
+      timeWeighted: null,
+      moneyWeighted: null,
+      modifiedDietz: null,
+    })
+    expect(result.reasons.join(' ')).toContain(`ARCL stale (as of ${AS_OF})`)
+  })
+
+  it('rejects future-dated endpoint prices without using them as the end value', () => {
+    const portfolio = {
+      ...recordTransactions(account(), [tx({})]),
+      prices: { ACME: { ...priced(110).ACME, asOf: '2026-01-02' } },
+    }
+    const result = measure(portfolio, '2026-01-01')
+    expect(result).toMatchObject({
+      endValue: null,
+      gain: null,
+      timeWeighted: null,
+      moneyWeighted: null,
+      modifiedDietz: null,
+    })
+    expect(result.reasons.join(' ')).toContain('ACME future-dated (as of 2026-01-02)')
+  })
+
+  it('preserves return behavior when there are no active holdings', () => {
+    const dates = ['2025-06-02', '2025-09-01']
+    const portfolio = {
+      ...recordTransactions(account(), [
+        tx({ ticker: 'ARCL', date: dates[0], price: closeOn('ARCL', dates[0])!, quantity: 1 }),
+        tx({ ticker: 'ARCL', date: dates[1], type: 'sell', price: closeOn('ARCL', dates[1])!, quantity: 1 }),
+      ]),
+      prices: { INACTIVE: { price: 1, currency: 'USD', asOf: '2027-01-01', source: 'You' } },
+    }
+    const result = measure(portfolio, dates[1])
+    expect(result.timeWeighted).not.toBeNull()
+    expect(result.gain).not.toBeNull()
+    expect(result.reasons.join(' ')).not.toContain('endpoint prices do not match')
+  })
+
+  it('ignores stale endpoint prices for zero-quantity positions', () => {
+    const dates = ['2025-06-02', '2025-09-01']
+    const portfolio = {
+      ...recordTransactions(account(), [
+        tx({ ticker: 'ARCL', date: dates[0], price: closeOn('ARCL', dates[0])!, quantity: 1 }),
+        tx({ ticker: 'ARCL', date: dates[1], type: 'sell', price: closeOn('ARCL', dates[1])!, quantity: 1 }),
+      ]),
+      positions: [{ ticker: 'ARCL', quantity: 0 }],
+      prices: { ARCL: { price: 1, currency: 'USD', asOf: '2025-08-31', source: 'You' } },
+    }
+    const result = measure(portfolio, dates[1])
+    expect(result.gain).not.toBeNull()
+    expect(result.modifiedDietz).not.toBeNull()
+    expect(result.timeWeighted).toBeNull()
+    expect(result.reasons.join(' ')).not.toContain('endpoint prices do not match')
+  })
+
   it('chains time-weighted returns so a badly timed purchase does not distort them', () => {
     const [first, second] = ['2025-06-02', '2026-03-02']
     const p0 = closeOn('ARCL', first)!

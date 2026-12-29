@@ -223,6 +223,7 @@ export function parseNumber(raw: string, decimal: DecimalSeparator): number | nu
   text = decimal === ',' ? text.replaceAll('.', '#').replaceAll(',', '.').replaceAll('#', ',') : text
   if (!/^[+-]?(\d+|\d{1,3}(,\d{3})+)?(\.\d+)?$/.test(text) || !/\d/.test(text)) return null
   const value = Number(text.replaceAll(',', ''))
+  if (!Number.isFinite(value)) return null
   return negative ? -value : value
 }
 

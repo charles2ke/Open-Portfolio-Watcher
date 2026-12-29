@@ -105,7 +105,8 @@ from each product. Map the columns by hand if yours differs.
   record a cash merger as a sale. The report is a working paper for you or your accountant, not tax advice.
 - **Returns** — cover investments, not the cash balance. The time-weighted return needs a daily price
   history, which only the sample securities have. For real securities the app shows the money-weighted
-  (IRR) and Modified Dietz returns once a current price is known.
+  (IRR) and Modified Dietz returns when all active holdings have prices dated on the valuation date;
+  stale or future-dated endpoint prices make performance returns unavailable.
 
 ## Data honesty
 

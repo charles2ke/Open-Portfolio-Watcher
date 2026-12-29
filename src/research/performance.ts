@@ -17,8 +17,8 @@ import type { Portfolio, Position } from './types'
 /**
  * Return measurement for the invested part of an account. Purchases are money
  * in; sales and dividends are money out. A cash balance is not included. When
- * a price or exchange rate is missing the affected result is `null` and
- * `reasons` explains why.
+ * a price or exchange rate is missing, or an endpoint price is not dated at
+ * the valuation date, the affected result is `null` and `reasons` explains why.
  */
 
 export interface CashFlow {
@@ -140,8 +140,23 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
     if (converted === null) reasons.push(`${ticker} has no current price in ${base}.`)
     return converted
   }
+  const endpointPriceIssues = portfolio.positions.flatMap(({ ticker, quantity }) => {
+    if (quantity === 0) return []
+    const price = holdingPrice(portfolio, ticker)
+    if (price === null || price.asOf === end) return []
+    return [{ ticker, asOf: price.asOf, timing: price.asOf < end ? 'stale' as const : 'future-dated' as const }]
+  })
+  if (endpointPriceIssues.length > 0) {
+    reasons.push(
+      `Returns are not available because endpoint prices do not match ${end}: ${endpointPriceIssues
+        .map(({ ticker, asOf, timing }) => `${ticker} ${timing} (as of ${asOf})`)
+        .join(', ')}.`,
+    )
+  }
+  const hasFutureEndpointPrice = endpointPriceIssues.some(({ timing }) => timing === 'future-dated')
   const replayedAtEnd = replayLedger(transactions, { method: 'fifo', base, openings })
-  const rawEnd = hasFutureActivity ? null : valueOf(portfolio.positions, priceNow)
+  const endValuation = hasFutureActivity ? null : valueOf(portfolio.positions, priceNow)
+  const rawEnd = hasFutureEndpointPrice ? null : endValuation
   if (hasFutureActivity) {
     reasons.push(`Transactions dated after ${end} are excluded; performance is not available until the valuation date catches up.`)
   }
@@ -204,6 +219,7 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
     || unknownFlow
     || missingAcquisition
     || edited.length > 0
+    || endpointPriceIssues.length > 0
   ) return result
 
   result.gain = roundTo(rawEnd + withdrawn - invested - startValue)

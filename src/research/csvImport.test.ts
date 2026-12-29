@@ -65,6 +65,8 @@ describe('value parsing', () => {
     expect(parseNumber('1.234,5', ',')).toBe(1234.5)
     expect(parseNumber('.5', '.')).toBe(0.5)
     for (const bad of ['1,5', '12,34', 'abc', '', '-', '1.2.3']) expect(parseNumber(bad, '.')).toBeNull()
+    expect(parseNumber('9'.repeat(310), '.')).toBeNull()
+    expect(parseNumber(`(${'9'.repeat(310)})`, '.')).toBeNull()
   })
 
   it('parses dates only in the chosen format', () => {
@@ -89,6 +91,16 @@ describe('value parsing', () => {
 })
 
 describe('previewImport', () => {
+  it('rejects a fee too large to represent before importing', () => {
+    const fee = '9'.repeat(310)
+    const result = preview(`Date,Type,Ticker,Quantity,Price,Fee\n2024-01-02,Buy,ACME,1,1,${fee}`)
+    expect(result.rows[0]).toMatchObject({
+      status: 'error',
+      message: `“${fee}” is not a valid number for fee.`,
+      transaction: null,
+    })
+  })
+
   const csv = [
     'Date,Type,Ticker,Quantity,Price,Fee,Currency,FX Rate,Ratio,New ticker,Amount',
     '2024-01-02,Buy,ACME,10,100,1,USD,,,,',
