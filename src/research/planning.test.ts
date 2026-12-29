@@ -27,6 +27,12 @@ describe('incomeCalendar', () => {
     const keys = events.map((event) => event.key.split('-').slice(1).join('-') + event.ticker)
     expect(keys).toEqual([...keys].sort())
   })
+
+  it('omits dividend estimates for action-affected holdings', () => {
+    const payer = UNIVERSE.find((company) => company.dividend)!.security.ticker
+    const events = incomeCalendar([{ ticker: payer, quantity: 100 }], '2026-09-18', new Set([payer]))
+    expect(events).toEqual([])
+  })
 })
 
 describe('previewTrade', () => {

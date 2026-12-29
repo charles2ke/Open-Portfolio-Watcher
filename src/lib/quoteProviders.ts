@@ -1,7 +1,6 @@
 import type { Quote } from './types'
 import { percentChange, roundTo } from './numbers'
 import { isSecureEndpoint } from './endpoints'
-import { localDate } from '../research/format'
 
 /** Market data vendors the app can talk to directly from the browser. */
 export type QuoteProvider = 'finnhub' | 'alphavantage' | 'custom'
@@ -68,10 +67,8 @@ export function parseFinnhub(payload: unknown, symbol: string): Quote | null {
   if (price === null || price === 0 || previousClose === null || previousClose === 0) return null
   const series = [previousClose, numeric(data.o), numeric(data.l), numeric(data.h), price]
     .filter((value): value is number => value !== null && value !== 0)
-  // `t` is the quote time in Unix seconds.
-  const time = numeric(data.t)
-  const asOf = time === null || time <= 0 ? null : localDate(new Date(time * 1000))
-  return buildQuote(symbol, price, previousClose, null, series, asOf)
+  // The quote timestamp has no exchange timezone, so its trading date is unknown.
+  return buildQuote(symbol, price, previousClose, null, series, null)
 }
 
 /**

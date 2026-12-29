@@ -262,7 +262,7 @@ Vulnerability reports are welcome — see [SECURITY.md](SECURITY.md).
 | Integration | Configuration | Behaviour |
 | --- | --- | --- |
 | Microsoft Entra ID / Google | `VITE_MICROSOFT_CLIENT_ID`, `VITE_MICROSOFT_TENANT_ID`, `VITE_GOOGLE_CLIENT_ID` | Real OpenID Connect redirect sign-in; falls back to a local demo session. |
-| Finnhub | `VITE_MARKET_PROVIDER=finnhub`, `VITE_MARKET_API_KEY` | Live price and previous close from `/quote`; the sparkline uses the day's open, low, high and current price. |
+| Finnhub | `VITE_MARKET_PROVIDER=finnhub`, `VITE_MARKET_API_KEY` | Live price and previous close from `/quote`; the sparkline uses the day's open, low, high and current price. The trading date is unknown because the quote lacks an exchange timezone. |
 | Alpha Vantage | `VITE_MARKET_PROVIDER=alphavantage`, `VITE_MARKET_API_KEY` | Live price and previous close from `GLOBAL_QUOTE`; the sparkline uses the day's open, low, high and current price. |
 | Alpha Vantage fundamentals | `VITE_FUNDAMENTALS_PROVIDER=alphavantage`, `VITE_FUNDAMENTALS_API_KEY` | Company overview and annual statements for a real ticker: four requests per lookup, cached for 24 hours. |
 | Self-hosted quote API | `VITE_QUOTE_API_URL` | The app's own contract: `{ price, previousClose?, currency?, series[], asOf? }` (`asOf` is `YYYY-MM-DD`). |

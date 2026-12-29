@@ -624,4 +624,19 @@ describe('Planning', () => {
     await openTab('Planning')
     expect(screen.getByText(/No dividend data for: REAL/)).toBeInTheDocument()
   })
+
+  it('withholds dividend estimates and explains action-affected holdings', async () => {
+    show({
+      ...held,
+      positions: [{ ticker: 'ARCL', quantity: 20 }],
+      transactions: [
+        { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy', quantity: 10, price: 100 },
+        { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+      ],
+    })
+    await openTab('Planning')
+    expect(screen.getByText(/Dividend estimates are unavailable for holdings affected by corporate actions: ARCL/))
+      .toBeInTheDocument()
+    expect(within(screen.getByRole('table', { name: 'Expected dividends' })).queryByText('ARCL')).toBeNull()
+  })
 })

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { formatCurrency, formatNumber, formatPercent } from '../format'
+import { actionAffectedTickers } from '../ledger'
 import { incomeCalendar, previewTrade } from '../planning'
 import { getCompany } from '../universe'
 import { InputField, SelectField } from './fields'
@@ -19,6 +20,10 @@ const MEASURES = [
 /** Forward-looking tools: a hypothetical trade and the dividend calendar. */
 export function PlanningPanel({ portfolio, today }: { portfolio: Portfolio; today: string }) {
   const [trade, setTrade] = useState({ ticker: '', side: 'buy' as 'buy' | 'sell', quantity: '' })
+  const actionAffected = actionAffectedTickers(portfolio)
+  const actionAffectedHoldings = portfolio.positions
+    .map((position) => position.ticker)
+    .filter((ticker) => actionAffected.has(ticker))
   const uncovered = portfolio.positions.map((position) => position.ticker).filter((ticker) => !getCompany(ticker))
   const preview =
     trade.ticker.trim() === '' || trade.quantity === ''
@@ -65,13 +70,19 @@ export function PlanningPanel({ portfolio, today }: { portfolio: Portfolio; toda
         <DataTable
           caption="Expected dividends"
           columns={['Ex-dividend date', 'Security', 'Estimated amount']}
-          rows={incomeCalendar(portfolio.positions, today).map((event) => ({
+          rows={incomeCalendar(portfolio.positions, today, actionAffected).map((event) => ({
             key: event.key,
             cells: [event.date, event.ticker, formatCurrency(event.amount, event.currency)],
           }))}
         />
         {uncovered.length === 0 ? null : (
           <p className="empty">No dividend data for: {uncovered.join(', ')}. They are left out of the calendar.</p>
+        )}
+        {actionAffectedHoldings.length === 0 ? null : (
+          <p className="empty">
+            Dividend estimates are unavailable for holdings affected by corporate actions: {actionAffectedHoldings.join(', ')}.
+            Their share counts may not match the sample dividend data.
+          </p>
         )}
         <Disclaimer>
           Estimates repeat the last known synthetic dividend and schedule. They are not declared payments.

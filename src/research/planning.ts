@@ -26,12 +26,18 @@ export function addMonths(date: string, months: number): string {
 
 /**
  * Projects the next 12 months of dividends by repeating the last known
- * ex-dividend date and amount. Holdings without dividend data are not included.
+ * ex-dividend date and amount. Holdings without dividend data or with a
+ * corporate-action-affected position are not included.
  */
-export function incomeCalendar(positions: Position[], today: string): IncomeEvent[] {
+export function incomeCalendar(
+  positions: Position[],
+  today: string,
+  actionAffected: ReadonlySet<string> = new Set(),
+): IncomeEvent[] {
   const until = addMonths(today, 12)
   const events: IncomeEvent[] = []
   for (const { ticker, quantity } of positions) {
+    if (actionAffected.has(ticker)) continue
     const summary = dividendSummary(ticker)
     const company = getCompany(ticker)
     if (!summary || !company) continue
