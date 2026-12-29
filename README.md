@@ -192,9 +192,11 @@ Pages workflow for production.
 4. When a movement crosses a threshold the alert is shown in the alerts panel and, when configured,
    POSTed once to your relay, which is responsible for the actual email, SMS or WhatsApp delivery.
 5. The same threshold is sent again only after the price has returned inside it *and* the cooldown has
-   passed. This survives a reload. Quiet hours delay an alert: it is sent when they end if the threshold
-   is still crossed. A failed delivery is not retried until the threshold re-arms. Previously an alert was
-   sent once per page session, so a reload sent it again and a second crossing never did.
+   passed. The return can occur during cooldown; if the price crosses again and remains outside, the
+   alert becomes eligible at the first refresh after cooldown ends. This survives a reload. Quiet hours
+   delay an alert: it is sent when they end if the threshold is still crossed. A failed delivery is not
+   retried until the threshold re-arms. Previously an alert was sent once per page session, so a reload
+   sent it again and a second crossing never did.
 
 ## Project structure
 

@@ -420,6 +420,7 @@ function withLinkedTickers(tickers: Set<string>, transactions: Transaction[]): S
 function reconcileManualPrices(
   prices: NonNullable<Portfolio['prices']>,
   actions: Transaction[],
+  history: Transaction[],
 ): Portfolio['prices'] {
   const next = { ...prices }
   for (const action of sortTransactions(actions)) {
@@ -440,6 +441,47 @@ function reconcileManualPrices(
       delete next[action.ticker]
     } else if (oldPrice !== undefined && oldPrice.asOf < action.date) {
       delete next[action.ticker]
+    }
+  }
+  const transitions = sortTransactions([...history, ...actions]).filter(
+    (transaction) => isCorporateAction(transaction.type) && transaction.newTicker !== undefined,
+  )
+  const groups: { date: string; bySource: Map<string, string[]> }[] = []
+  for (const transition of transitions) {
+    let group = groups[groups.length - 1]
+    if (group === undefined || group.date !== transition.date) {
+      group = { date: transition.date, bySource: new Map() }
+      groups.push(group)
+    }
+    const targets = group.bySource.get(transition.ticker) ?? []
+    targets.push(transition.newTicker!)
+    group.bySource.set(transition.ticker, targets)
+  }
+  for (const action of actions) {
+    if (!isCorporateAction(action.type)) continue
+    const roots = new Set([action.newTicker ?? action.ticker])
+    if (action.type === 'spin-off') roots.add(action.ticker)
+    const reachable = new Set(roots)
+    const successors = new Set<string>()
+    for (const { date, bySource } of groups) {
+      if (date < action.date) continue
+      const queue = [...bySource.keys()].filter((ticker) => reachable.has(ticker))
+      const scheduled = new Set(queue)
+      for (let cursor = 0; cursor < queue.length; cursor += 1) {
+        const ticker = queue[cursor]
+        for (const target of bySource.get(ticker)!) {
+          if (!roots.has(target)) successors.add(target)
+          reachable.add(target)
+          if (bySource.has(target) && !scheduled.has(target)) {
+            scheduled.add(target)
+            queue.push(target)
+          }
+        }
+      }
+    }
+    for (const ticker of successors) {
+      const successorPrice = next[ticker]
+      if (successorPrice !== undefined && successorPrice.asOf < action.date) delete next[ticker]
     }
   }
   return Object.keys(next).length === 0 ? undefined : next
@@ -482,7 +524,7 @@ export function recordTransactions(portfolio: Portfolio, added: Transaction[]): 
     ? next
     : {
         ...next,
-        prices: reconcileManualPrices(portfolio.prices, added),
+        prices: reconcileManualPrices(portfolio.prices, added, portfolio.transactions),
       }
 }
 

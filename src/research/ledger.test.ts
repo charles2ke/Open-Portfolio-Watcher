@@ -382,6 +382,7 @@ describe('recordTransactions', () => {
     ])
     expect(renamed.prices?.OLD).toBeUndefined()
     expect(renamed.prices?.NEW).toMatchObject({ price: 80, asOf: '2023-12-31' })
+    expect(renamed.prices?.TARGET).toEqual(start.prices?.TARGET)
 
     const merged = recordTransactions(start, [
       tx({ date: '2024-01-01', ticker: 'OLD', type: 'merger', quantity: 0, price: 0, ratio: 0.5, newTicker: 'TARGET' }),
@@ -415,6 +416,76 @@ describe('recordTransactions', () => {
     ])
     expect(merged.prices?.OLD).toBeUndefined()
     expect(merged.prices?.NEW).toEqual(start.prices?.NEW)
+  })
+
+  it('invalidates stale prices through existing successors after a backdated split, preserving later quotes', () => {
+    const start = account({
+      transactions: [
+        tx({ ticker: 'MID', date: '2024-02-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'FINAL' }),
+        tx({ ticker: 'NEW', date: '2024-02-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'MID' }),
+        tx({ ticker: 'OLD', date: '2024-02-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'NEW' }),
+      ],
+      prices: {
+        NEW: { price: 10, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+        MID: { price: 20, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+        FINAL: { price: 30, currency: 'USD', asOf: '2024-01-02', source: 'Entered by you' },
+      },
+    })
+    const updated = recordTransactions(start, [
+      tx({ ticker: 'OLD', date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
+    ])
+    expect(updated.prices).toEqual({ FINAL: start.prices?.FINAL })
+  })
+
+  it('doubles held shares and invalidates a migrated quote after an earlier split', () => {
+    const start = account({
+      positions: [{ ticker: 'OLD', quantity: 10 }],
+      prices: { OLD: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
+    const renamed = recordTransactions(start, [
+      tx({ ticker: 'OLD', date: '2024-02-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'NEW' }),
+    ])
+    expect(renamed.positions).toEqual([{ ticker: 'NEW', quantity: 10 }])
+    expect(renamed.prices?.NEW).toEqual(start.prices?.OLD)
+
+    const split = recordTransactions(renamed, [
+      tx({ ticker: 'OLD', date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
+    ])
+    expect(split.positions).toEqual([{ ticker: 'NEW', quantity: 20 }])
+    expect(split.prices?.NEW).toBeUndefined()
+  })
+
+  it('invalidates a migrated quote when a split and later ticker change are added together', () => {
+    const start = account({
+      positions: [{ ticker: 'OLD', quantity: 10 }],
+      prices: { OLD: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
+    const updated = recordTransactions(start, [
+      tx({ ticker: 'OLD', date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
+      tx({ ticker: 'OLD', date: '2024-02-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'NEW' }),
+    ])
+    expect(updated.positions).toEqual([{ ticker: 'NEW', quantity: 20 }])
+    expect(updated.prices?.NEW).toBeUndefined()
+  })
+
+  it('invalidates stale successor prices from both branches of a backdated spin-off', () => {
+    const start = account({
+      transactions: [
+        tx({ ticker: 'PAR', date: '2023-01-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'BEFORE' }),
+        tx({ ticker: 'PAR', date: '2024-02-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'PNEW' }),
+        tx({ ticker: 'CHILD', date: '2024-02-01', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'CNEW' }),
+      ],
+      prices: {
+        BEFORE: { price: 10, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+        PNEW: { price: 20, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+        CNEW: { price: 30, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+        CHILD: { price: 40, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+      },
+    })
+    const updated = recordTransactions(start, [
+      tx({ ticker: 'PAR', date: '2024-01-01', type: 'spin-off', quantity: 0, price: 0, ratio: 1, newTicker: 'CHILD', costShare: 0.5 }),
+    ])
+    expect(updated.prices).toEqual({ BEFORE: start.prices?.BEFORE, CHILD: start.prices?.CHILD })
   })
 
   it('conservatively removes invalid merger prices', () => {
