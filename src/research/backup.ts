@@ -4,7 +4,7 @@ import { IMPORT_FIELDS } from './csvImport'
 import { TRANSACTION_LABELS, validateTransaction } from './ledger'
 import { METRICS } from './screener'
 import { RESEARCH_KEYS } from './store'
-import type { Transaction } from './types'
+import type { ResearchAlertType, Transaction } from './types'
 
 /**
  * Encrypted backup of everything the user created. The file is encrypted in the
@@ -68,6 +68,26 @@ const isCriteria = shape({
   countries: optional(list(isText)),
   ranges: optional(isRanges),
 })
+
+const ALERT_RULE_TYPES = [
+  'price',
+  'earnings',
+  'valuation',
+  'dividend',
+  'technical',
+  'concentration',
+  'macro',
+] as const satisfies readonly ResearchAlertType[]
+
+const isAlertRule: Check = (value) =>
+  isRecord(value) &&
+  shape({
+    id: isText,
+    type: oneOf(...ALERT_RULE_TYPES),
+    ticker: (ticker) => ticker === null || isText(ticker),
+    threshold: isNumber,
+    enabled: (enabled) => typeof enabled === 'boolean',
+  })(value)
 
 const isTransaction: Check = (value) =>
   shape({
@@ -135,7 +155,7 @@ const CHECKS: Record<string, Check> = {
     criteria: isCriteria,
     createdAt: isText,
   })),
-  [RESEARCH_KEYS.rules]: list(shape({ id: isText, type: isText, threshold: isNumber })),
+  [RESEARCH_KEYS.rules]: list(isAlertRule),
   [RESEARCH_KEYS.profile]: shape({
     investmentAmount: isNumber,
     horizonYears: isNumber,

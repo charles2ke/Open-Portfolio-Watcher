@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { newId } from '../../lib/ids'
 import {
   applyImport,
@@ -41,17 +41,39 @@ export function ImportPanel({ portfolio, onImport }: Props) {
   const [currency, setCurrency] = useState('USD')
   const [moveCash, setMoveCash] = useState(false)
   const [error, setError] = useState('')
-  const [ids] = useState(() => ({ account: `pf-${newId()}`, batch: `imp-${newId()}` }))
+  const [accountId] = useState(() => `pf-${newId()}`)
+  const [batchId, setBatchId] = useState(() => `imp-${newId()}`)
+  const [duplicateSelection, setDuplicateSelection] = useState<{
+    table: CsvTable
+    mapping: ImportMapping
+    accountId: string
+  } | null>(null)
+  const [previousPortfolioId, setPreviousPortfolioId] = useState(portfolio.id)
+  const fileRead = useRef(0)
+
+  if (previousPortfolioId !== portfolio.id) {
+    setPreviousPortfolioId(portfolio.id)
+    setDuplicateSelection(null)
+  }
 
   async function openFile(file: File | undefined) {
+    const read = ++fileRead.current
     setTable(null)
     setError('')
+    setDuplicateSelection(null)
     if (!file) return
     if (file.size > MAX_CSV_BYTES) {
       setError('The file is too large. Split it into smaller files.')
       return
     }
-    const next = parseCsv(await file.text())
+    let next: CsvTable
+    try {
+      next = parseCsv(await file.text())
+    } catch {
+      if (read === fileRead.current) setError('The file could not be read.')
+      return
+    }
+    if (read !== fileRead.current) return
     if (next.rows.length === 0) {
       setError('The file has no data rows.')
       return
@@ -68,7 +90,7 @@ export function ImportPanel({ portfolio, onImport }: Props) {
   const isNew = target === NEW_ACCOUNT
   const account: Portfolio = isNew
     ? {
-        id: ids.account,
+        id: accountId,
         name: name.trim(),
         cash: 0,
         benchmark: portfolio.benchmark,
@@ -78,7 +100,11 @@ export function ImportPanel({ portfolio, onImport }: Props) {
       }
     : portfolio
   const missing = IMPORT_FIELDS.filter((field) => field.required && !mapping.columns[field.id])
-  const preview = table && missing.length === 0 ? previewImport(table, mapping, account, ids.batch) : null
+  const includeDuplicates = table !== null && duplicateSelection?.table === table &&
+    duplicateSelection.mapping === mapping && duplicateSelection.accountId === account.id
+  const preview = table && missing.length === 0
+    ? previewImport(table, mapping, account, batchId, undefined, includeDuplicates)
+    : null
   const cashUnknown = preview && moveCash ? unknownCashEffects(account, preview.added) : 0
   const accountReady = account.name !== '' && (!isNew || /^[A-Z]{3}$/.test(currency.trim().toUpperCase()))
 
@@ -99,7 +125,10 @@ export function ImportPanel({ portfolio, onImport }: Props) {
         <SelectField
           label="Import into"
           value={target}
-          onChange={setTarget}
+          onChange={(value) => {
+            setDuplicateSelection(null)
+            setTarget(value)
+          }}
           options={[
             { value: 'current', label: portfolio.name },
             { value: NEW_ACCOUNT, label: 'A new account' },
@@ -174,10 +203,25 @@ export function ImportPanel({ portfolio, onImport }: Props) {
         <>
           <p>
             <strong>
-              {preview.added.length} new, {preview.duplicates} already recorded, {preview.errors} with errors.
+              {preview.rows.filter((row) => row.status === 'new').length} new, {preview.duplicates} already recorded, {preview.errors} with errors.
             </strong>{' '}
             Rows with errors are skipped.
           </p>
+          {preview.duplicates > 0 ? (
+            <>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={includeDuplicates}
+                  onChange={(event) => setDuplicateSelection(
+                    event.target.checked && table ? { table, mapping, accountId: account.id } : null,
+                  )}
+                />
+                Include rows matching recorded transactions (may create duplicates)
+              </label>
+              <p>{countText(preview.added.length)} selected for import.</p>
+            </>
+          ) : null}
           {preview.warnings.length > 0 ? (
             <ul className="missing">
               {preview.warnings.map((warning) => (
@@ -229,6 +273,8 @@ export function ImportPanel({ portfolio, onImport }: Props) {
                   applyImport(account, preview.added, moveCash),
                   `${countText(preview.added.length)} imported into ${account.name}.`,
                 )
+                setDuplicateSelection(null)
+                setBatchId(`imp-${newId()}`)
               }}
             >
               Import {countText(preview.added.length)}

@@ -124,6 +124,6 @@ export function loadNetWorth(): NetWorthSettings {
   return readJSON<NetWorthSettings>(RESEARCH_KEYS.netWorth, DEFAULT_NET_WORTH)
 }
 
-export function saveNetWorth(settings: NetWorthSettings): void {
-  writeJSON(RESEARCH_KEYS.netWorth, settings)
+export function saveNetWorth(settings: NetWorthSettings): boolean {
+  return writeJSON(RESEARCH_KEYS.netWorth, settings)
 }

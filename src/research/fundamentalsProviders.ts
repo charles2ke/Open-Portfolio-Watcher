@@ -202,9 +202,20 @@ function estimateDcf(
   payloads: Partial<Record<Dataset, Report>>,
   currency: string | null,
 ): Pick<ProviderCompany, 'dcf' | 'dcfMissing'> {
-  const [income, priorIncome] = annualReports(payloads.INCOME_STATEMENT)
-  const [balance] = annualReports(payloads.BALANCE_SHEET)
-  const [cash] = annualReports(payloads.CASH_FLOW)
+  const incomeReports = annualReports(payloads.INCOME_STATEMENT)
+  const income = incomeReports[0]
+  const incomePeriod = income ? String(income.fiscalDateEnding) : null
+  const priorIncome = incomePeriod
+    ? incomeReports.find((report) => String(report.fiscalDateEnding) !== incomePeriod)
+    : undefined
+  const balanceReports = annualReports(payloads.BALANCE_SHEET)
+  const cashReports = annualReports(payloads.CASH_FLOW)
+  const balance = incomePeriod
+    ? balanceReports.find((report) => String(report.fiscalDateEnding) === incomePeriod)
+    : undefined
+  const cash = incomePeriod
+    ? cashReports.find((report) => String(report.fiscalDateEnding) === incomePeriod)
+    : undefined
   const inputs = {
     revenue: numeric(income?.totalRevenue),
     'prior-year revenue': numeric(priorIncome?.totalRevenue),
@@ -224,6 +235,13 @@ function estimateDcf(
   const missing = Object.entries(inputs)
     .filter(([name, value]) => value === null || (mustBePositive.includes(name) && value <= 0))
     .map(([name]) => name)
+  if (
+    incomePeriod !== null &&
+    ((balanceReports.length > 0 && balance === undefined) ||
+      (cashReports.length > 0 && cash === undefined))
+  ) {
+    missing.push('income, balance sheet and cash flow statements must cover the same fiscal period')
+  }
   const currencies = [income, balance, cash].map((report) => text(report?.reportedCurrency))
   if (missing.length === 0 && currencies.some((entry) => entry === null || entry !== currency)) {
     missing.push('statements in the same currency as the share price')

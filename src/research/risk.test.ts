@@ -69,6 +69,17 @@ describe('buildHoldings', () => {
     expect(buildHoldings([{ ticker: 'ZZZZ', quantity: 1 }])).toEqual([])
   })
 
+  it('keeps negative cash as a liability and applies the supplied account currency', () => {
+    const holdings = buildHoldings([], -250, 'EUR')
+    expect(holdings).toHaveLength(1)
+    expect(holdings[0]).toMatchObject({
+      ticker: 'CASH',
+      value: -250,
+      quantity: -250,
+      currency: 'EUR',
+    })
+  })
+
   it('assigns zero weight when every position has zero value', () => {
     const holdings = buildHoldings([{ ticker: 'ARCL', quantity: 0 }])
     expect(holdings[0].weight).toBe(0)

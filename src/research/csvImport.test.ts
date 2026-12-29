@@ -122,6 +122,106 @@ describe('previewImport', () => {
     expect(result.rows[0].status).toBe('new')
   })
 
+  it('allows incremental identical fills to remain new after existing duplicates', () => {
+    const fill = {
+      id: 'old',
+      date: '2024-01-02',
+      ticker: 'ACME',
+      type: 'buy' as const,
+      quantity: 10,
+      price: 100,
+    }
+    const existing = account({ transactions: [fill, { ...fill, id: 'older' }] })
+    const result = preview(
+      'Date,Type,Ticker,Quantity,Price\n2024-01-02,Buy,ACME,10,100\n2024-01-02,Buy,ACME,10,100\n2024-01-02,Buy,ACME,10,100',
+      'generic',
+      existing,
+    )
+    expect(result.rows.map((row) => row.status)).toEqual(['duplicate', 'duplicate', 'new'])
+  })
+
+  it('includes selected duplicate matches without including invalid rows', () => {
+    const table = parseCsv([
+      'Date,Type,Ticker,Quantity,Price',
+      '2024-01-02,Buy,ACME,10,100',
+      '2024-01-03,Buy,OTHER,1,1',
+      'bad,Buy,ACME,1,1',
+    ].join('\n'))
+    const mapping = mappingFromPreset(IMPORT_PRESETS[0], table.headers)
+    const portfolio = account({
+      transactions: [{ id: 'old', date: '2024-01-02', ticker: 'ACME', type: 'buy', quantity: 10, price: 100 }],
+    })
+    const result = previewImport(table, mapping, portfolio, 'imp', '2024-12-31', true)
+    expect(result.rows.map((row) => row.status)).toEqual(['duplicate', 'new', 'error'])
+    expect(result.added.map((transaction) => transaction.ticker)).toEqual(['ACME', 'OTHER'])
+  })
+
+  it('maps spin-off cost share and includes it in duplicate fingerprints', () => {
+    const csv = 'Date,Type,Ticker,Ratio,New ticker,Cost share\n2024-01-02,Spin-off,ACME,1:4,SPN,100'
+    const result = preview(csv)
+    expect(result.rows[0]).toMatchObject({ status: 'new', transaction: { costShare: 1 } })
+
+    const imported = applyImport(account(), result.added, false)
+    expect(preview(csv, 'generic', imported).rows[0].status).toBe('duplicate')
+
+    const different = account({
+      transactions: [{
+        id: 'old',
+        date: '2024-01-02',
+        ticker: 'ACME',
+        type: 'spin-off',
+        quantity: 0,
+        price: 0,
+        ratio: 0.25,
+        newTicker: 'SPN',
+        costShare: 0.3,
+      }],
+    })
+    expect(preview(csv, 'generic', different).rows[0].status).toBe('new')
+  })
+
+  it.each([
+    ['0.5', 0.005],
+    ['1', 0.01],
+    ['100', 1],
+  ])('maps spin-off cost share percentage %s correctly', (raw, expected) => {
+    const csv = `Date,Type,Ticker,Ratio,New ticker,Cost share\n2024-01-02,Spin-off,ACME,1:4,SPN,${raw}`
+    expect(preview(csv).added[0].costShare).toBe(expected)
+  })
+
+  it('rejects spin-off cost shares above 100%', () => {
+    const csv = 'Date,Type,Ticker,Ratio,New ticker,Cost share\n2024-01-02,Spin-off,ACME,1:4,SPN,100.1'
+    expect(preview(csv).rows[0]).toMatchObject({
+      status: 'error',
+      message: 'The cost share must be from 0 to 100%.',
+    })
+  })
+
+  it.each([
+    ['not-a-number', 'not a valid number for costShare'],
+    ['-0.1', 'The cost share must be from 0 to 100%.'],
+  ])('rejects invalid spin-off cost share %s', (value, message) => {
+    const csv = `Date,Type,Ticker,Ratio,New ticker,Cost share\n2024-01-02,Spin-off,ACME,1:4,SPN,${value}`
+    expect(preview(csv).rows[0]).toMatchObject({
+      status: 'error',
+      message: expect.stringContaining(message),
+    })
+  })
+
+  it('rejects future-dated activity at a testable current-date boundary', () => {
+    const csv = 'Date,Type,Ticker,Quantity,Price\n2024-01-03,Buy,ACME,1,100'
+    const table = parseCsv(csv)
+    const preset = IMPORT_PRESETS.find((entry) => entry.id === 'generic')!
+    const mapping = mappingFromPreset(preset, table.headers)
+    const atBoundary = previewImport(table, mapping, account(), 'imp', '2024-01-03')
+    const afterBoundary = previewImport(table, mapping, account(), 'imp', '2024-01-02')
+    expect(atBoundary.rows[0].status).toBe('new')
+    expect(afterBoundary.rows[0]).toMatchObject({
+      status: 'error',
+      message: expect.stringContaining('in the future'),
+    })
+  })
+
   it.each([
     ['2024-01-02,Journal,ACME,1,1', 'Unrecognised type'],
     ['02/01/2024,Buy,ACME,1,1', 'not a valid date'],
@@ -251,5 +351,12 @@ describe('presets', () => {
     expect(mappingFits(mapping, ['Date', 'Symbol', 'X'])).toBe(true)
     expect(mappingFits(mapping, ['Date'])).toBe(false)
     expect(mappingFits(undefined, [])).toBe(false)
+
+    const withOptional = {
+      ...mapping,
+      columns: { ...mapping.columns, costShare: 'Cost share' },
+    }
+    expect(mappingFits(withOptional, ['Date', 'Symbol', 'Cost share'])).toBe(true)
+    expect(mappingFits(withOptional, ['Date', 'Symbol'])).toBe(false)
   })
 })

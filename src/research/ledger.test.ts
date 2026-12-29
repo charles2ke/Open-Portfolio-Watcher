@@ -97,6 +97,40 @@ describe('tax report', () => {
     expect(report.totals.proceeds).toBe(0.05)
   })
 
+  it('allocates a single lot cost cumulatively across sequential partial sales', () => {
+    for (const method of ['fifo', 'average'] as const) {
+      const portfolio = recordTransactions(account(), [
+        tx({ id: 'b1', date: '2023-01-01', quantity: 3, price: 31 / 3 }),
+        tx({ id: 's1', date: '2024-01-01', type: 'sell', quantity: 1, price: 20 }),
+        tx({ id: 's2', date: '2024-01-02', type: 'sell', quantity: 1, price: 20 }),
+        tx({ id: 's3', date: '2024-01-03', type: 'sell', quantity: 1, price: 20 }),
+      ])
+      const report = buildTaxReport(portfolio, method)
+      expect(report.realised.map((entry) => entry.cost)).toEqual([10.33, 10.34, 10.33])
+      expect(report.totals.cost).toBe(31)
+    }
+  })
+
+  it('rounds cumulative disposal cost across ten half-cent lots', () => {
+    const buys = Array.from({ length: 10 }, (_, index) =>
+      tx({
+        id: `b${index}`,
+        date: `2023-01-${String(index + 1).padStart(2, '0')}`,
+        quantity: 1,
+        price: 0.005,
+      }),
+    )
+    const portfolio = recordTransactions(account(), [
+      ...buys,
+      tx({ id: 's1', date: '2024-01-01', type: 'sell', quantity: 10, price: 1 }),
+    ])
+    const report = buildTaxReport(portfolio, 'fifo')
+    expect(report.realised.map((entry) => entry.cost)).toEqual([
+      0.01, 0, 0.01, 0, 0.01, 0, 0.01, 0, 0.01, 0,
+    ])
+    expect(report.totals.cost).toBe(0.05)
+  })
+
   it('preserves a two-lot sale total after a fee', () => {
     const portfolio = recordTransactions(account(), [
       tx({ id: 'b1', date: '2023-01-01', quantity: 1, price: 1 }),
@@ -124,6 +158,53 @@ describe('tax report', () => {
     const html = taxReportToHtml(report)
     expect(html).toContain('&lt;b&gt;Mine&lt;/b&gt;')
     expect(html).toContain('<td>570.00</td>')
+    expect(taxReportToCsv(report)).toContain('Open lots (all recorded activity)')
+  })
+
+  it('flags same-day buy and sell ordering as ambiguous instead of trusting the chosen order', () => {
+    const portfolio = recordTransactions(account(), [
+      tx({ id: 'b1', date: '2024-01-01', quantity: 2 }),
+      tx({ id: 'b2', date: '2024-01-02', quantity: 2 }),
+      tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 1, price: 120 }),
+    ])
+    const report = buildTaxReport(portfolio, 'fifo')
+    expect(report.realised[0].gain).toBeNull()
+    expect(report.issues.join(' ')).toContain('intraday order is unknown')
+    expect(report.lots.every((lot) => lot.cost === null)).toBe(true)
+  })
+
+  it('keeps other tickers intact and reports same-day ambiguity once across multiple sales', () => {
+    const { lots, realised, issues } = replayLedger(
+      [
+        tx({ id: 'a1', date: '2024-01-01', quantity: 2, price: 100 }),
+        tx({ id: 'o1', ticker: 'OTHER', date: '2024-01-01', quantity: 2, price: 50 }),
+        tx({ id: 'a2', date: '2024-01-02', quantity: 2, price: 100 }),
+        tx({ id: 'o2', ticker: 'OTHER', date: '2024-01-02', quantity: 2, price: 50 }),
+        tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 1, price: 120 }),
+        tx({ id: 's2', date: '2024-01-02', type: 'sell', quantity: 1, price: 120 }),
+      ],
+      { method: 'fifo', base: 'USD' },
+    )
+    expect(realised).toHaveLength(2)
+    expect(issues.filter((issue) => issue.includes('intraday order is unknown'))).toHaveLength(1)
+    expect(lots.filter((lot) => lot.ticker === 'OTHER').map((lot) => lot.cost)).toEqual([100, 100])
+  })
+
+  it('restores known basis for later acquisitions after ambiguous lots are exhausted', () => {
+    const portfolio = recordTransactions(account(), [
+      tx({ id: 'b1', date: '2024-01-01', quantity: 2 }),
+      tx({ id: 'b2', date: '2024-01-02', quantity: 2 }),
+      tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 1, price: 120 }),
+      tx({ id: 's2', date: '2024-01-03', type: 'sell', quantity: 3, price: 120 }),
+      tx({ id: 'b3', date: '2024-01-04', quantity: 2, price: 50 }),
+      tx({ id: 's3', date: '2024-01-05', type: 'sell', quantity: 1, price: 100 }),
+    ])
+    for (const method of ['fifo', 'average'] as const) {
+      const report = buildTaxReport(portfolio, method)
+      expect(report.realised.at(-1)?.gain).toBe(50)
+      expect(report.totals.gain).toBe(50)
+      expect(report.lots[0].cost).toBe(50)
+    }
   })
 
   it('leaves unknown costs and rates out of the totals and says so', () => {
@@ -146,7 +227,9 @@ describe('tax report', () => {
 
   it('flags positions that no longer match the history', () => {
     const edited = { ...portfolio, positions: [{ ticker: 'ACME', quantity: 11 }] }
-    expect(buildTaxReport(edited, 'fifo').issues[0]).toContain('does not match')
+    const report = buildTaxReport(edited, 'fifo')
+    expect(report.issues[0]).toContain('does not match')
+    expect(report.realised.map((entry) => entry.gain)).toEqual([570, 124.5])
   })
 })
 
@@ -217,6 +300,52 @@ describe('corporate actions', () => {
     )
     expect(lotPositions(lots)).toEqual([{ ticker: 'ACME', quantity: 5 }])
   })
+
+  it('inserts a nullable-acquisition spin-off lot before later dated lots', () => {
+    const { lots } = replayLedger(
+      [
+        tx({ id: 'b1', ticker: 'NEW', date: '2023-01-01', quantity: 1, price: 50 }),
+        tx({
+          id: 'sp',
+          ticker: 'PAR',
+          date: '2023-02-01',
+          type: 'spin-off',
+          quantity: 0,
+          price: 0,
+          ratio: 1,
+          newTicker: 'NEW',
+          costShare: 0.25,
+        }),
+      ],
+      { method: 'fifo', base: 'USD', openings: [{ ticker: 'PAR', quantity: 1 }] },
+    )
+    expect(lots.filter((lot) => lot.ticker === 'NEW').map((lot) => lot.acquired)).toEqual([
+      null,
+      '2023-01-01',
+    ])
+  })
+
+  it('retains split-adjusted opening lots sold while preserving known FIFO gains after clearing the remainder', () => {
+    const opened = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 10 }] }), [
+      tx({ id: 'b1', date: '2023-01-01', quantity: 10, price: 100 }),
+      tx({ id: 'sp', date: '2023-02-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
+      tx({ id: 's1', date: '2023-03-01', type: 'sell', quantity: 30, price: 100 }),
+    ])
+    const cleared = { ...opened, positions: [] }
+    expect(openingBalances(cleared)).toEqual([{ ticker: 'ACME', quantity: 10 }])
+    const report = buildTaxReport(cleared, 'fifo')
+    expect(report.realised.map((entry) => entry.gain)).toEqual([null, 500])
+    expect(report.totals.gain).toBe(500)
+    expect(report.issues.join(' ')).toContain('does not match')
+  })
+
+  it('uses the unit split ratio when an incomplete split is replayed against disposed openings', () => {
+    const opened = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 10 }] }), [
+      tx({ id: 'sp', date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: undefined }),
+      tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 5, price: 20 }),
+    ])
+    expect(openingBalances({ ...opened, positions: [] })).toEqual([{ ticker: 'ACME', quantity: 5 }])
+  })
 })
 
 describe('recordTransactions', () => {
@@ -261,7 +390,7 @@ describe('recordTransactions', () => {
     expect(merged.prices?.TARGET.price).toBe(999)
   })
 
-  it('scales valid merger prices and conservatively removes invalid merger prices', () => {
+  it('does not present a derived pre-merger price as an observed successor price', () => {
     const start = account({
       positions: [{ ticker: 'OLD', quantity: 10 }],
       prices: { OLD: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
@@ -269,9 +398,30 @@ describe('recordTransactions', () => {
     const scaled = recordTransactions(start, [
       tx({ date: '2024-01-01', ticker: 'OLD', type: 'merger', quantity: 0, price: 0, ratio: 0.25, newTicker: 'NEW' }),
     ])
-    expect(scaled.prices?.NEW).toMatchObject({ price: 320, asOf: '2023-12-31' })
+    expect(scaled.prices).toBeUndefined()
     expect(scaled.prices?.OLD).toBeUndefined()
+  })
 
+  it('preserves an independently recorded successor price when a merger is added', () => {
+    const start = account({
+      positions: [{ ticker: 'OLD', quantity: 10 }, { ticker: 'NEW', quantity: 2 }],
+      prices: {
+        OLD: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' },
+        NEW: { price: 120, currency: 'USD', asOf: '2024-02-01', source: 'Entered by you' },
+      },
+    })
+    const merged = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'OLD', type: 'merger', quantity: 0, price: 0, ratio: 0.25, newTicker: 'NEW' }),
+    ])
+    expect(merged.prices?.OLD).toBeUndefined()
+    expect(merged.prices?.NEW).toEqual(start.prices?.NEW)
+  })
+
+  it('conservatively removes invalid merger prices', () => {
+    const start = account({
+      positions: [{ ticker: 'OLD', quantity: 10 }],
+      prices: { OLD: { price: 80, currency: 'USD', asOf: '2023-12-31', source: 'Entered by you' } },
+    })
     const invalid = recordTransactions(start, [
       tx({ date: '2024-01-01', ticker: 'OLD', type: 'merger', quantity: 0, price: 0, ratio: 0, newTicker: 'NEW' }),
     ])
@@ -293,6 +443,11 @@ describe('recordTransactions', () => {
       tx({ date: '2024-01-01', ticker: 'ACME', type: 'split', quantity: 0, price: 0, ratio: 0 }),
     ])
     expect(split.prices).toEqual(start.prices)
+
+    const renamed = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'ACME', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'NEW' }),
+    ])
+    expect(renamed.prices).toEqual(start.prices)
   })
 
   it('handles missing corporate-action price inputs without inventing a migration', () => {
@@ -339,6 +494,28 @@ describe('recordTransactions', () => {
       tx({ date: '2024-01-01', ticker: 'PAR', type: 'spin-off', quantity: 0, price: 0, ratio: 0.5, newTicker: 'SPN', costShare: 0.2 }),
     ])
     expect(next.prices?.PAR).toBeUndefined()
+  })
+
+  it('preserves a post-action parent price when adding a backdated spin-off', () => {
+    const start = account({
+      positions: [{ ticker: 'PAR', quantity: 10 }],
+      prices: { PAR: { price: 80, currency: 'USD', asOf: '2024-02-01', source: 'Entered by you' } },
+    })
+    const next = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'PAR', type: 'spin-off', quantity: 0, price: 0, ratio: 0.5, newTicker: 'SPN', costShare: 0.2 }),
+    ])
+    expect(next.prices).toEqual(start.prices)
+  })
+
+  it('preserves a post-action price when adding a backdated merger', () => {
+    const start = account({
+      positions: [{ ticker: 'PAR', quantity: 10 }],
+      prices: { PAR: { price: 80, currency: 'USD', asOf: '2024-02-01', source: 'Entered by you' } },
+    })
+    const next = recordTransactions(start, [
+      tx({ date: '2024-01-01', ticker: 'PAR', type: 'merger', quantity: 0, price: 0, ratio: 0.5, newTicker: 'NEW' }),
+    ])
+    expect(next.prices).toEqual(start.prices)
   })
 
   it('applies an earlier recorded split to trades imported later', () => {

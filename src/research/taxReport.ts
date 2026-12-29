@@ -53,6 +53,7 @@ export function buildTaxReport(portfolio: Portfolio, method: LotMethod, year = A
     base: currency,
     openings: openingBalances(portfolio),
   })
+  const unreconciled = unreconciledTickers(portfolio, ledger.lots)
   const inYear = (date: string) => year === ALL_YEARS || date.startsWith(year)
   const realised = ledger.realised.filter((entry) => inYear(entry.disposed))
   const dividends = ledger.dividends.filter((entry) => inYear(entry.date))
@@ -77,7 +78,7 @@ export function buildTaxReport(portfolio: Portfolio, method: LotMethod, year = A
     incompleteDividends: dividends.length - received.length,
     issues: [
       ...ledger.issues,
-      ...unreconciledTickers(portfolio, ledger.lots).map(
+      ...unreconciled.map(
         (ticker) => `${ticker}: the position does not match the recorded transactions, so its open lots may be wrong.`,
       ),
     ],
@@ -143,7 +144,7 @@ export function taxReportSections(report: TaxReport): Section[] {
       ]),
     },
     {
-      title: 'Open lots',
+      title: 'Open lots (all recorded activity)',
       columns: ['Security', 'Acquired', 'Shares', 'Cost basis'],
       rows: report.lots.map((lot) => [
         lot.ticker,

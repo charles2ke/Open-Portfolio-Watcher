@@ -83,6 +83,7 @@ export function ActivityPanel({ portfolio, today, onRecord }: Props) {
     }
     const problem =
       validateTransaction(transaction) ??
+      (date > today ? 'Future-dated activity cannot be recorded yet.' : null) ??
       (moveCash && unknownCashEffects(portfolio, [transaction]) > 0
         ? 'Enter the exchange rate to the account currency, or untick the cash option.'
         : null)

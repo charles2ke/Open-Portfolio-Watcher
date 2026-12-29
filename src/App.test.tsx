@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import App from './App'
 import { navigate } from './lib/navigation'
 import { encryptBackup, collectBackup } from './research/backup'
-import { STORAGE_KEYS, writeJSON } from './lib/storage'
+import { STORAGE_KEYS, readJSON, writeJSON } from './lib/storage'
 import type { Watch } from './lib/types'
 
 vi.mock('./lib/navigation', () => ({ navigate: vi.fn() }))
@@ -72,6 +72,44 @@ describe('App', () => {
     expect(await screen.findByText('Backup restored.')).toBeInTheDocument()
     await openPriceAlerts()
     expect(screen.getByTestId('ticker-MSFT')).toBeInTheDocument()
+  })
+
+  it('invalidates pending quote requests when a backup is restored', async () => {
+    const restoredWatch = { ...watch, symbol: 'AAPL' }
+    writeJSON(STORAGE_KEYS.watches, [restoredWatch])
+    const file = await encryptBackup(collectBackup(), 'correct horse battery', '2026-01-01T00:00:00.000Z')
+    localStorage.clear()
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [watch])
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const pending: Array<(value: { ok: boolean; json: () => Promise<unknown> }) => void> = []
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+      pending.push(resolve)
+    })))
+
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => expect(pending).toHaveLength(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await userEvent.upload(screen.getByLabelText('Backup file'), new File([file], 'b.json', { type: 'application/json' }))
+    await userEvent.type(screen.getByLabelText('Backup passphrase'), 'correct horse battery')
+    await userEvent.click(screen.getByRole('button', { name: 'Open backup' }))
+    await userEvent.click(await screen.findByRole('button', { name: /Replace my data/ }))
+    await waitFor(() => expect(pending).toHaveLength(2))
+    await openPriceAlerts()
+
+    await act(async () => {
+      pending[0]({
+        ok: true,
+        json: async () => ({ price: 120, previousClose: 100, series: [100, 120] }),
+      })
+      await Promise.resolve()
+    })
+
+    expect(readJSON(STORAGE_KEYS.lastQuotes, {})).toEqual({})
+    expect(screen.getByTestId('ticker-AAPL')).toHaveTextContent('Loading quote')
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   })
 
   it('wipes the stored watchlist on sign out', async () => {
@@ -145,6 +183,32 @@ describe('App', () => {
     await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
     await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
     expect(await screen.findByTestId('ticker-MSFT')).toHaveTextContent('Loading quote')
+  })
+
+  it('does not persist a quote request superseded by watchlist changes', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [watch])
+    let resolveFetch!: (value: { ok: boolean; json: () => Promise<unknown> }) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+      resolveFetch = resolve
+    })))
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+
+    await userEvent.click(screen.getByRole('button', { name: /Remove MSFT/ }))
+    await act(async () => {
+      resolveFetch({
+        ok: true,
+        json: async () => ({ price: 120, previousClose: 100, series: [100, 120] }),
+      })
+      await Promise.resolve()
+    })
+
+    expect(readJSON(STORAGE_KEYS.lastQuotes, {})).toEqual({})
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   })
 
   it('ignores quote results after unmount', async () => {

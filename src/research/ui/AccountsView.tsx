@@ -41,9 +41,10 @@ export function AccountsView({ portfolio, portfolios, onSave, onUndo }: Props) {
     onSave(next)
   }
 
-  function changeSettings(next: NetWorthSettings) {
+  function changeSettings(next: NetWorthSettings): boolean {
+    if (!saveNetWorth(next)) return false
     setSettings(next)
-    saveNetWorth(next)
+    return true
   }
 
   return (

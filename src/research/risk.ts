@@ -65,7 +65,7 @@ export function sectorRateSensitivity(sector: string): number {
  * tickers are skipped. When `cash` is supplied it is modelled as its own
  * holding so that weights reflect the full portfolio.
  */
-export function buildHoldings(inputs: HoldingInput[], cash?: number): Holding[] {
+export function buildHoldings(inputs: HoldingInput[], cash?: number, cashCurrency = 'USD'): Holding[] {
   const priced: Omit<Holding, 'weight'>[] = []
   for (const input of inputs) {
     const company = getCompany(input.ticker)
@@ -82,7 +82,7 @@ export function buildHoldings(inputs: HoldingInput[], cash?: number): Holding[] 
       beta: company.fundamentals.beta,
     })
   }
-  if (cash !== undefined && cash > 0) {
+  if (cash !== undefined && cash !== 0) {
     priced.push({
       ticker: CASH_TICKER,
       quantity: cash,
@@ -90,7 +90,7 @@ export function buildHoldings(inputs: HoldingInput[], cash?: number): Holding[] 
       value: cash,
       sector: 'Cash',
       country: 'United States',
-      currency: 'USD',
+      currency: cashCurrency,
       beta: 0,
     })
   }

@@ -19,7 +19,7 @@ interface Props {
   portfolios: Portfolio[]
   settings: NetWorthSettings
   today: string
-  onChangeSettings: (settings: NetWorthSettings) => void
+  onChangeSettings: (settings: NetWorthSettings) => boolean
   onChangePortfolio: (portfolio: Portfolio) => void
 }
 
@@ -53,6 +53,16 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
     if (valid) change()
   }
 
+  function applySettings(next: NetWorthSettings): boolean {
+    const saved = onChangeSettings(next)
+    setError(
+      saved
+        ? ''
+        : 'Your net-worth settings could not be saved: this browser’s storage is full or blocked. The change was not applied.',
+    )
+    return saved
+  }
+
   function addItem() {
     const currency = code(item.currency)
     const value = Number(item.value)
@@ -60,11 +70,14 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
       item.name.trim() !== '' && value > 0 && isCurrency(currency),
       'Enter a name, a value greater than 0 and a three-letter currency code.',
       () => {
-        onChangeSettings({
-          ...settings,
-          items: [...settings.items, { id: newId(), name: item.name.trim(), kind: item.kind, value, currency }],
-        })
-        setItem({ ...item, name: '', value: '' })
+        if (
+          applySettings({
+            ...settings,
+            items: [...settings.items, { id: newId(), name: item.name.trim(), kind: item.kind, value, currency }],
+          })
+        ) {
+          setItem({ ...item, name: '', value: '' })
+        }
       },
     )
   }
@@ -76,8 +89,9 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
       isCurrency(currency) && currency !== settings.currency && value > 0,
       'Enter another three-letter currency code and a rate greater than 0.',
       () => {
-        onChangeSettings({ ...settings, rates: { ...settings.rates, [currency]: value } })
-        setRate({ currency: '', value: '' })
+        if (applySettings({ ...settings, rates: { ...settings.rates, [currency]: value } })) {
+          setRate({ currency: '', value: '' })
+        }
       },
     )
   }
@@ -86,7 +100,7 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
     const currency = code(reportIn)
     attempt(isCurrency(currency), 'Enter a three-letter currency code.', () => {
       // Saved rates are quoted in the old currency, so they no longer apply.
-      if (currency !== settings.currency) onChangeSettings({ ...settings, currency, rates: {} })
+      if (currency !== settings.currency) applySettings({ ...settings, currency, rates: {} })
     })
   }
 
@@ -170,7 +184,7 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
                 className="btn btn--ghost btn--sm"
                 aria-label={`Remove ${entry.name}`}
                 onClick={() =>
-                  onChangeSettings({ ...settings, items: settings.items.filter((other) => other.id !== entry.id) })
+                  applySettings({ ...settings, items: settings.items.filter((other) => other.id !== entry.id) })
                 }
               >
                 Remove

@@ -54,6 +54,30 @@ describe('ResearchWorkspace', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('warns when net-worth settings cannot be stored', async () => {
+    localStorage.removeItem(RESEARCH_KEYS.netWorth)
+    const setItem = Storage.prototype.setItem
+    const mockedSetItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (key === RESEARCH_KEYS.netWorth) throw new Error('quota')
+      setItem.call(this, key, value)
+    })
+    renderWorkspace()
+    await openModule('Accounts & Tax')
+    await userEvent.click(screen.getByRole('tab', { name: 'Net worth' }))
+    await userEvent.type(screen.getByLabelText('Name'), 'Emergency fund')
+    await userEvent.type(screen.getByLabelText('Value'), '1000')
+    await userEvent.click(screen.getByRole('button', { name: 'Add item' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('net-worth settings could not be saved')
+    expect(localStorage.getItem(RESEARCH_KEYS.netWorth)).toBeNull()
+    await userEvent.type(screen.getByLabelText('From currency'), 'eur')
+    await userEvent.type(screen.getByLabelText('Rate in USD'), '1.2')
+    await userEvent.click(screen.getByRole('button', { name: 'Save rate' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('net-worth settings could not be saved')
+    expect(screen.getByLabelText('From currency')).toHaveValue('eur')
+    expect(screen.getByLabelText('Rate in USD')).toHaveValue(1.2)
+    mockedSetItem.mockRestore()
+  })
+
   it('creates and switches portfolios', async () => {
     renderWorkspace()
     await userEvent.click(screen.getByRole('button', { name: 'New portfolio' }))

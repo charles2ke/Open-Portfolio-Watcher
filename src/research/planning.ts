@@ -66,8 +66,8 @@ export interface PortfolioSnapshot {
   annualIncome: number
 }
 
-function snapshot(positions: Position[], cash: number, ticker: string): PortfolioSnapshot {
-  const holdings = buildHoldings(positions, cash)
+function snapshot(positions: Position[], cash: number, ticker: string, currency: string): PortfolioSnapshot {
+  const holdings = buildHoldings(positions, cash, currency)
   const risk = riskMetrics(holdings)
   const securities = holdings.filter((holding) => holding.ticker !== 'CASH')
   return {
@@ -115,8 +115,8 @@ export function previewTrade(
     { ticker, quantity: held + change },
   ].filter((position) => position.quantity > 0)
   return {
-    before: snapshot(portfolio.positions, portfolio.cash, ticker),
-    after: snapshot(positions, roundTo(portfolio.cash - cost), ticker),
+    before: snapshot(portfolio.positions, portfolio.cash, ticker, base),
+    after: snapshot(positions, roundTo(portfolio.cash - cost), ticker, base),
     cost,
   }
 }

@@ -105,6 +105,47 @@ describe('loadProviderCompany', () => {
     expect((await loadProviderCompany(source, 'REAL', 0)).dcfMissing).toEqual(['statements in the same currency as the share price'])
   })
 
+  it('withholds the DCF when the latest statements do not cover the income fiscal period', async () => {
+    stub({
+      BALANCE_SHEET: {
+        annualReports: [{
+          fiscalDateEnding: '2024-12-31', reportedCurrency: 'USD',
+          shortLongTermDebtTotal: '300000000', cashAndCashEquivalentsAtCarryingValue: '100000000',
+        }],
+      },
+      CASH_FLOW: {
+        annualReports: [{
+          fiscalDateEnding: '2024-12-31', reportedCurrency: 'USD',
+          capitalExpenditures: '60000000',
+        }],
+      },
+    })
+    const company = await loadProviderCompany(source, 'REAL', 0)
+    expect(company.dcf).toBeNull()
+    expect(company.dcfMissing).toContain('income, balance sheet and cash flow statements must cover the same fiscal period')
+  })
+
+  it('uses matching historical statements instead of unrelated latest report dates', async () => {
+    stub({
+      BALANCE_SHEET: {
+        annualReports: [
+          { fiscalDateEnding: '2026-12-31', reportedCurrency: 'USD', shortLongTermDebtTotal: '999000000', cashAndCashEquivalentsAtCarryingValue: '999000000' },
+          { fiscalDateEnding: '2025-12-31', reportedCurrency: 'USD', shortLongTermDebtTotal: '300000000', cashAndCashEquivalentsAtCarryingValue: '100000000' },
+        ],
+      },
+      CASH_FLOW: {
+        annualReports: [
+          { fiscalDateEnding: '2024-12-31', reportedCurrency: 'USD', capitalExpenditures: '70000000' },
+          { fiscalDateEnding: '2025-12-31', reportedCurrency: 'USD', capitalExpenditures: '60000000' },
+        ],
+      },
+    })
+    const company = await loadProviderCompany(source, 'REAL', 0)
+    expect(company.dcfMissing).toEqual([])
+    expect(company.dcf?.assumptions.netDebt).toBe(200)
+    expect(company.dcf?.assumptions.capexPercentOfRevenue).toBe(0.06)
+  })
+
   it('reports each dataset it could not load and does not cache the result', async () => {
     stub({ OVERVIEW: { Information: 'limit k&y' }, INCOME_STATEMENT: { 'Error Message': 'bad' }, BALANCE_SHEET: 503, CASH_FLOW: new Error('offline') })
     const company = await loadProviderCompany(source, 'REAL', 0)

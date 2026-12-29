@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PortfolioView } from './PortfolioView'
 import { DEFAULT_PROFILE, defaultPortfolio } from '../store'
 import { NOT_AVAILABLE } from '../format'
+import { getCompany } from '../universe'
 import type { Portfolio } from '../types'
 
 function renderView(overrides: Partial<Portfolio> = {}) {
@@ -80,6 +81,43 @@ describe('PortfolioView', () => {
     expect(screen.getByText('Total value').parentElement).toHaveTextContent(NOT_AVAILABLE)
   })
 
+  it('keeps negative cash and labels it in the account currency', () => {
+    renderView({ currency: 'EUR', positions: [], cash: -500 })
+    expect(screen.getAllByText('Cash')[0].parentElement).toHaveTextContent('-500 EUR')
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('-500 EUR')
+    expect(screen.getByRole('row', { name: /CASH/ })).toHaveTextContent('EUR')
+    expect(screen.getByRole('row', { name: /CASH/ })).toHaveTextContent('-500')
+  })
+
+  it.each([0, -100])('withholds weights and saved risk metrics at net value %s', async (netValue) => {
+    const company = getCompany('ARCL')!
+    const price = company.prices[company.prices.length - 1].close
+    const { onSaveReport } = renderView({
+      positions: [{ ticker: 'ARCL', quantity: 1 }],
+      cash: -price + netValue,
+    })
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.getByRole('row', { name: /ARCL/ })).toHaveTextContent(NOT_AVAILABLE)
+    expect(screen.queryByText('Rebalancing plan')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save risk report' }))
+    expect(onSaveReport).toHaveBeenCalledWith(
+      'Portfolio risk',
+      null,
+      expect.objectContaining({ riskUnavailableReason: 'Non-positive net value' }),
+      expect.objectContaining({ totalValue: netValue, beta: null, complete: 'false' }),
+    )
+  })
+
+  it('retains leveraged weights and risk for negative cash with positive equity', () => {
+    const company = getCompany('ARCL')!
+    const price = company.prices[company.prices.length - 1].close
+    renderView({ positions: [{ ticker: 'ARCL', quantity: 2 }], cash: -price })
+    const positions = within(screen.getByRole('table', { name: 'Current positions' }))
+    expect(positions.getByRole('row', { name: /ARCL/ })).toHaveTextContent('200.00%')
+    expect(positions.getByRole('row', { name: /CASH/ })).toHaveTextContent('-100.00%')
+    expect(screen.getByText('Portfolio beta').parentElement).not.toHaveTextContent(NOT_AVAILABLE)
+  })
+
   it('offers removal for every unknown or manually priced omitted holding', async () => {
     const { onChangePortfolio } = renderView({
       positions: [
@@ -102,15 +140,29 @@ describe('PortfolioView', () => {
   })
 
   it('saves a risk report', async () => {
-    const { onSaveReport } = renderView()
+    const { onSaveReport } = renderView({ positions: [{ ticker: 'ARCL', quantity: 10 }] })
     await userEvent.click(screen.getByRole('button', { name: 'Save risk report' }))
     expect(onSaveReport).toHaveBeenCalledWith(
       'Portfolio risk',
       null,
-      expect.objectContaining({ positions: 5 }),
+      expect.objectContaining({ positions: 1 }),
       expect.objectContaining({ beta: expect.any(Number) }),
     )
     expect(screen.getByRole('status')).toHaveTextContent('Risk report saved.')
+  })
+
+  it('marks a risk report incomplete and withholds metrics when a holding is omitted', async () => {
+    const { onSaveReport } = renderView({
+      positions: [{ ticker: 'REAL', quantity: 2 }],
+    })
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent(NOT_AVAILABLE)
+    await userEvent.click(screen.getByRole('button', { name: 'Save risk report' }))
+    expect(onSaveReport).toHaveBeenCalledWith(
+      'Portfolio risk',
+      null,
+      expect.objectContaining({ complete: 'false', omittedHoldings: 'REAL' }),
+      expect.objectContaining({ complete: 'false', omittedHoldings: 'REAL', beta: null }),
+    )
   })
 
   it('edits the investor profile and toggles alternatives', async () => {

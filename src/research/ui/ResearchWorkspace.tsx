@@ -13,6 +13,7 @@ import { ReportsView } from './ReportsView'
 import { SettingsView } from './SettingsView'
 import { resolveFundamentalsSource } from '../fundamentalsProviders'
 import { buildHoldings } from '../risk'
+import { baseCurrency } from '../ledger'
 import { defaultRules, evaluateRules, type AlertRule } from '../researchAlerts'
 import { createReport } from '../reports'
 import { AS_OF, getCompany } from '../universe'
@@ -88,7 +89,7 @@ export function ResearchWorkspace({
   useEffect(() => saveRules(rules), [rules])
 
   const alerts = useMemo(() => {
-    const holdings = buildHoldings(portfolio.positions, portfolio.cash).map((holding) => ({
+    const holdings = buildHoldings(portfolio.positions, portfolio.cash, baseCurrency(portfolio)).map((holding) => ({
       ticker: holding.ticker,
       weight: holding.weight,
     }))

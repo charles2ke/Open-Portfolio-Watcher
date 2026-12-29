@@ -69,7 +69,7 @@ global security search (name, ticker or exchange) is available from every screen
 | Quant | Monthly and day-of-week seasonality with sample size and statistical significance, drawdowns, return distribution, autocorrelation and earnings/macro event studies. |
 | Competition | Peer metric comparison, moat dimensions, market-share trends where available, innovation, capital allocation, threats, risks and catalysts. |
 | Dividends | Yield, payout and FCF payout ratios, growth streaks, CAGRs, cuts, an explainable safety breakdown and a DRIP simulator over 5/10/20 years. |
-| Portfolio | Positions, transactions, cash, benchmark, risk metrics (volatility, beta, drawdown, VaR, expected shortfall, liquidity, rate sensitivity), exposures, correlation matrix, stress scenarios, risk heat map, investor profile, target allocation, rebalancing and dividend income. |
+| Portfolio | Positions, transactions, cash, benchmark, risk metrics (volatility, beta, drawdown, VaR, expected shortfall, liquidity, rate sensitivity), exposures, correlation matrix, stress scenarios, risk heat map, investor profile, target allocation, rebalancing and dividend income. Cash and totals use the account currency; incomplete holdings are identified and portfolio-wide risk metrics are withheld rather than presented as a complete portfolio. |
 | Accounts & Tax | CSV import, corporate actions, tax report (CSV/PDF), time- and money-weighted returns, net worth across accounts with other assets and liabilities, expected dividends and a what-if trade preview. |
 | Macro | Policy rates, yield curve, inflation, growth, labour, spreads, dollar, oil and index series, a macro-to-portfolio exposure map and scenario estimates. |
 | Watchlists | Multiple lists with price movement, valuation, earnings date and triggered alerts. |
@@ -121,6 +121,12 @@ fictional. The application is deliberately built so that:
   statistical significance shown so historical noise is not presented as an edge;
 - saved reports keep the values calculated at generation time, so historical research does not
   silently change when the data is refreshed.
+- portfolio totals and risk reports are marked unavailable when any holding lacks a supported
+  account-currency price; negative cash is retained as a liability and cash uses the account currency.
+- when net portfolio value is zero or negative, the dashboard and portfolio withhold weights and
+  risk metrics (including saved risk metrics), rather than treating zero weights as meaningful.
+- dashboard valuation includes manual prices in the account currency, taking precedence over sample
+  prices. Complete price coverage permits a total even when sample histories do not support risk metrics.
 
 ### Real securities
 

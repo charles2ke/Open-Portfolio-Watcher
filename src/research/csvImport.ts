@@ -32,6 +32,7 @@ export type ImportField =
   | 'fxRate'
   | 'ratio'
   | 'newTicker'
+  | 'costShare'
 
 export interface ImportMapping {
   columns: Partial<Record<ImportField, string>>
@@ -51,6 +52,7 @@ export const IMPORT_FIELDS: { id: ImportField; label: string; required: boolean 
   { id: 'fxRate', label: 'Exchange rate to account currency', required: false },
   { id: 'ratio', label: 'Split or exchange ratio', required: false },
   { id: 'newTicker', label: 'New ticker', required: false },
+  { id: 'costShare', label: 'Spin-off cost share (%)', required: false },
 ]
 
 export interface ImportPreset {
@@ -73,6 +75,7 @@ const GENERIC_COLUMNS: Record<ImportField, string[]> = {
   fxRate: ['fxrate', 'exchangerate'],
   ratio: ['ratio', 'splitratio'],
   newTicker: ['newticker', 'newsymbol'],
+  costShare: ['costshare', 'costbasisshare', 'costbasisallocated'],
 }
 
 export const IMPORT_PRESETS: ImportPreset[] = [
@@ -265,6 +268,7 @@ function readRow(
   headers: string[],
   mapping: ImportMapping,
   id: string,
+  today: string,
 ): RowResult {
   const text = (field: ImportField) => {
     const column = mapping.columns[field]
@@ -279,6 +283,7 @@ function readRow(
   if (!type) return { error: `Unrecognised type “${text('type')}”.` }
   const date = parseDate(text('date'), mapping.dateFormat)
   if (!date) return { error: `“${text('date')}” is not a valid date in the selected format.` }
+  if (date > today) return { error: `“${text('date')}” is in the future. Enter today or an earlier date.` }
 
   const numbers: Partial<Record<ImportField, number>> = {}
   for (const field of ['quantity', 'price', 'amount', 'fee', 'fxRate'] as const) {
@@ -338,6 +343,14 @@ function readRow(
     const ratio = parseRatio(text('ratio'), mapping.decimal)
     if (ratio !== null) transaction.ratio = ratio
     if (text('newTicker') !== '') transaction.newTicker = normalizeSymbol(text('newTicker'))
+    if (type === 'spin-off' && text('costShare') !== '') {
+      const costShare = parseNumber(text('costShare'), mapping.decimal)
+      if (costShare === null) return { error: `“${text('costShare')}” is not a valid number for costShare.` }
+      if (costShare < 0 || costShare > 100) {
+        return { error: 'The cost share must be from 0 to 100%.' }
+      }
+      transaction.costShare = costShare / 100
+    }
   }
   const problem = validateTransaction(transaction)
   return problem === null ? { transaction } : { error: problem }
@@ -355,19 +368,23 @@ function fingerprint(transaction: Transaction, base: string): string {
     transactionRate(transaction, base),
     transaction.ratio ?? null,
     transaction.newTicker ?? null,
+    transaction.costShare ?? null,
   ])
 }
 
 /**
  * Dry run. A row is a duplicate when the account already holds an identical
  * transaction; two identical fills in one file count as two transactions, so
- * they are only skipped once both are already recorded.
+ * they are only skipped once both are already recorded. Matching rows can
+ * optionally be included when they represent separate fills.
  */
 export function previewImport(
   table: CsvTable,
   mapping: ImportMapping,
   portfolio: Portfolio,
   idPrefix: string,
+  today = new Date().toISOString().slice(0, 10),
+  includeDuplicates = false,
 ): ImportPreview {
   const base = baseCurrency(portfolio)
   const recorded = new Map<string, number>()
@@ -376,17 +393,26 @@ export function previewImport(
     recorded.set(key, (recorded.get(key) ?? 0) + 1)
   }
   const rows = table.rows.map((row): ImportRow => {
-    const result = readRow(row, table.headers, mapping, `${idPrefix}-${row.line}`)
+    const result = readRow(row, table.headers, mapping, `${idPrefix}-${row.line}`, today)
     if ('error' in result) return { line: row.line, status: 'error', message: result.error, transaction: null }
     const key = fingerprint(result.transaction, base)
     const remaining = recorded.get(key) ?? 0
     if (remaining > 0) {
       recorded.set(key, remaining - 1)
-      return { line: row.line, status: 'duplicate', message: 'Already recorded.', transaction: result.transaction }
+      return {
+        line: row.line,
+        status: 'duplicate',
+        message: includeDuplicates ? 'Matches a recorded transaction; included.' : 'Matches a recorded transaction; skipped.',
+        transaction: result.transaction,
+      }
     }
     return { line: row.line, status: 'new', message: 'Ready to import.', transaction: result.transaction }
   })
-  const added = rows.flatMap((row) => (row.status === 'new' && row.transaction ? [row.transaction] : []))
+  const added = rows.flatMap((row) =>
+    (row.status === 'new' || (includeDuplicates && row.status === 'duplicate')) && row.transaction
+      ? [row.transaction]
+      : [],
+  )
   return {
     rows,
     added,

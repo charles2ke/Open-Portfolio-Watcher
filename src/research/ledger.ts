@@ -142,8 +142,8 @@ export function validateTransaction(transaction: Transaction): string | null {
 }
 
 /**
- * Chronological order. On the same day corporate actions come first, because
- * they take effect before trading opens, and purchases precede disposals.
+ * Deterministic tie-break: corporate actions, purchases, then disposals.
+ * Same-day purchase/disposal pairs are marked ambiguous during replay.
  */
 export function sortTransactions(transactions: Transaction[]): Transaction[] {
   const rank = (transaction: Transaction) => {
@@ -160,24 +160,53 @@ function scaled(cost: number | null, share: number): number | null {
 /** Replays transactions on top of opening balances into lots, gains and income. */
 export function replayLedger(
   transactions: Transaction[],
-  options: { method: LotMethod; base: string; openings?: Position[] },
+  options: {
+    method: LotMethod
+    base: string
+    openings?: Position[]
+    openingDisposals?: { ticker: string; date: string; quantity: number }[]
+  },
 ): LedgerResult {
-  const { method, base, openings = [] } = options
+  const { method, base, openings = [], openingDisposals } = options
   let lots: Lot[] = []
   const realised: RealisedGain[] = []
   const dividends: DividendReceipt[] = []
   const issues: string[] = []
+  const sameDayTrades = new Set<string>()
+  const tradeTypesByDay = new Map<string, Set<TransactionType>>()
+  for (const transaction of transactions) {
+    if (transaction.type !== 'buy' && transaction.type !== 'sell') continue
+    const key = `${transaction.date}\u0000${transaction.ticker}`
+    const types = tradeTypesByDay.get(key) ?? new Set<TransactionType>()
+    types.add(transaction.type)
+    tradeTypesByDay.set(key, types)
+  }
+  for (const [key, types] of tradeTypesByDay) {
+    if (types.has('buy') && types.has('sell')) sameDayTrades.add(key)
+  }
+  const allocatedCosts = new Map<string, { raw: number; rounded: number }>()
+  const openingQuantities = new WeakMap<Lot, number>()
+  const reportedAmbiguities = new Set<string>()
 
   /** FIFO keeps acquisition order; average cost keeps one pool per security. */
-  const addLot = (lot: Lot) => {
+  const addLot = (lot: Lot, openingQuantity = 0) => {
     const pool = method === 'average' ? lots.find((entry) => entry.ticker === lot.ticker) : undefined
     if (pool) {
       pool.cost = pool.cost === null || lot.cost === null ? null : pool.cost + lot.cost
       pool.quantity += lot.quantity
+      openingQuantities.set(pool, openingQuantities.get(pool)! + openingQuantity)
       return
     }
-    lots.push(method === 'average' ? { ...lot, acquired: null } : lot)
-    lots.sort((a, b) => (a.acquired ?? '').localeCompare(b.acquired ?? ''))
+    const next = method === 'average' ? { ...lot, acquired: null } : lot
+    const last = lots[lots.length - 1]
+    if (last === undefined || (last.acquired ?? '') <= (next.acquired ?? '')) {
+      lots.push(next)
+      openingQuantities.set(next, openingQuantity)
+      return
+    }
+    const index = lots.findIndex((entry) => (entry.acquired ?? '') > (next.acquired ?? ''))
+    lots.splice(index, 0, next)
+    openingQuantities.set(next, openingQuantity)
   }
 
   const sell = (transaction: Transaction, rate: number | null) => {
@@ -186,6 +215,7 @@ export function replayLedger(
     const totalProceeds = rate === null ? null : roundTo(net * rate)
     let allocatedProceeds = 0
     let allocatedQuantity = 0
+    const ambiguous = sameDayTrades.has(`${date}\u0000${ticker}`)
     const dispose = (acquired: string | null, sold: number, cost: number | null, final: boolean) => {
       let proceeds: number | null
       if (totalProceeds === null) proceeds = null
@@ -196,7 +226,14 @@ export function replayLedger(
         proceeds = roundTo(cumulativeProceeds - allocatedProceeds)
       }
       if (proceeds !== null) allocatedProceeds = roundTo(allocatedProceeds + proceeds)
-      const roundedCost = cost === null ? null : roundTo(cost)
+      let roundedCost: number | null = null
+      if (cost !== null && !ambiguous) {
+        const allocation = allocatedCosts.get(ticker) ?? { raw: 0, rounded: 0 }
+        const nextRaw = allocation.raw + cost
+        const nextRounded = roundTo(nextRaw)
+        roundedCost = roundTo(nextRounded - allocation.rounded)
+        allocatedCosts.set(ticker, { raw: nextRaw, rounded: nextRounded })
+      }
       realised.push({
         id: `${id}-${realised.length}`,
         ticker,
@@ -212,7 +249,12 @@ export function replayLedger(
     for (const lot of lots.filter((entry) => entry.ticker === ticker)) {
       if (remaining <= EPSILON) break
       const sold = Math.min(lot.quantity, remaining)
-      const cost = scaled(lot.cost, sold / lot.quantity)
+      const consumesLot = lot.quantity - sold <= EPSILON
+      const cost = lot.cost === null ? null : consumesLot ? lot.cost : lot.cost * (sold / lot.quantity)
+      const trackedOpening = openingQuantities.get(lot)!
+      const soldOpening = consumesLot ? trackedOpening : trackedOpening * (sold / lot.quantity)
+      if (soldOpening > EPSILON) openingDisposals?.push({ ticker, date, quantity: soldOpening })
+      openingQuantities.set(lot, Math.max(0, trackedOpening - soldOpening))
       dispose(lot.acquired, sold, cost, remaining - sold <= EPSILON)
       lot.cost = scaled(lot.cost, 1 - sold / lot.quantity)
       lot.quantity -= sold
@@ -223,6 +265,18 @@ export function replayLedger(
       issues.push(
         `${ticker} sale on ${date}: ${roundTo(remaining, 6)} more shares were sold than the history shows as bought, so their cost basis is not available.`,
       )
+    }
+    if (ambiguous) {
+      for (const lot of lots) {
+        if (lot.ticker === ticker) lot.cost = null
+      }
+      const key = `${date}\u0000${ticker}`
+      if (!reportedAmbiguities.has(key)) {
+        issues.push(
+          `${ticker} has both purchases and sales on ${date}; their intraday order is unknown, so affected cost basis is not available.`,
+        )
+        reportedAmbiguities.add(key)
+      }
     }
     lots = lots.filter((lot) => lot.quantity > EPSILON)
   }
@@ -235,22 +289,34 @@ export function replayLedger(
       return
     }
     if (type === 'split') {
-      for (const lot of affected) lot.quantity *= ratio
+      for (const lot of affected) {
+        lot.quantity *= ratio
+        openingQuantities.set(lot, openingQuantities.get(lot)! * ratio)
+      }
       return
     }
     if (type === 'spin-off') {
       for (const lot of affected) {
-        addLot({ ...lot, ticker: newTicker, quantity: lot.quantity * ratio, cost: scaled(lot.cost, costShare) })
+        const openingQuantity = openingQuantities.get(lot)!
+        addLot(
+          { ...lot, ticker: newTicker, quantity: lot.quantity * ratio, cost: scaled(lot.cost, costShare) },
+          openingQuantity * ratio,
+        )
         lot.cost = scaled(lot.cost, 1 - costShare)
       }
       return
     }
     lots = lots.filter((lot) => lot.ticker !== ticker)
-    for (const lot of affected) addLot({ ...lot, ticker: newTicker, quantity: lot.quantity * ratio })
+    for (const lot of affected) {
+      addLot(
+        { ...lot, ticker: newTicker, quantity: lot.quantity * ratio },
+        openingQuantities.get(lot)! * ratio,
+      )
+    }
   }
 
   for (const opening of openings) {
-    addLot({ ticker: opening.ticker, acquired: null, quantity: opening.quantity, cost: null })
+    addLot({ ticker: opening.ticker, acquired: null, quantity: opening.quantity, cost: null }, opening.quantity)
   }
   for (const transaction of sortTransactions(transactions)) {
     const { id, ticker, date, type } = transaction
@@ -307,14 +373,32 @@ export function openingBalances(portfolio: Portfolio): Position[] {
   const linked = new Set(
     transactions.flatMap(({ ticker, newTicker }) => (newTicker === undefined ? [] : [ticker, newTicker])),
   )
-  const split = new Set(transactions.filter(({ type }) => type === 'split').map(({ ticker }) => ticker))
+  const orderedSplits = sortTransactions(transactions).filter(({ type }) => type === 'split')
+  const split = new Set(orderedSplits.map(({ ticker }) => ticker))
   return [...new Set([...openings, ...positions].map((position) => position.ticker))]
     .map((ticker) => {
       const opening = quantityOf(openings, ticker)
       const held = quantityOf(positions, ticker)
       const change = held - quantityOf(recorded, ticker)
       if (Math.abs(change) <= 1e-6 || linked.has(ticker)) return { ticker, quantity: opening }
-      if (split.has(ticker)) return { ticker, quantity: held === 0 ? 0 : opening }
+      if (split.has(ticker)) {
+        if (held !== 0 || opening <= EPSILON) return { ticker, quantity: opening }
+        const openingDisposals: { ticker: string; date: string; quantity: number }[] = []
+        replayLedger(transactions, {
+          method: 'fifo',
+          base: '',
+          openings: [{ ticker, quantity: opening }],
+          openingDisposals,
+        })
+        let consumed = 0
+        for (const disposal of openingDisposals) {
+          const ratio = orderedSplits
+            .filter((transaction) => transaction.ticker === ticker && transaction.date <= disposal.date)
+            .reduce((product, transaction) => product * (transaction.ratio ?? 1), 1)
+          consumed += disposal.quantity / ratio
+        }
+        return { ticker, quantity: roundTo(Math.min(opening, consumed), 8) }
+      }
       return { ticker, quantity: roundTo(opening + change, 8) }
     })
     .filter((position) => position.quantity > EPSILON)
@@ -341,25 +425,20 @@ function reconcileManualPrices(
   for (const action of sortTransactions(actions)) {
     if (!isCorporateAction(action.type)) continue
     const oldPrice = next[action.ticker]
-    if (oldPrice === undefined) continue
-    if (oldPrice.asOf >= action.date) continue
     if (action.type === 'split') {
-      if (action.ratio !== undefined && positive(action.ratio)) {
+      if (oldPrice !== undefined && oldPrice.asOf < action.date && action.ratio !== undefined && positive(action.ratio)) {
         next[action.ticker] = { ...oldPrice, price: oldPrice.price / action.ratio }
       }
     } else if (action.type === 'ticker-change') {
-      delete next[action.ticker]
-      if (action.newTicker !== undefined && next[action.newTicker] === undefined) next[action.newTicker] = oldPrice
-    } else if (action.type === 'merger') {
-      delete next[action.ticker]
-      if (
-        action.newTicker !== undefined &&
-        next[action.newTicker] === undefined &&
-        action.ratio !== undefined && positive(action.ratio)
-      ) {
-        next[action.newTicker] = { ...oldPrice, price: oldPrice.price / action.ratio }
+      if (oldPrice !== undefined && oldPrice.asOf < action.date) {
+        delete next[action.ticker]
+        if (action.newTicker !== undefined && next[action.newTicker] === undefined) {
+          next[action.newTicker] = oldPrice
+        }
       }
-    } else {
+    } else if (action.type === 'merger' && oldPrice !== undefined && oldPrice.asOf < action.date) {
+      delete next[action.ticker]
+    } else if (oldPrice !== undefined && oldPrice.asOf < action.date) {
       delete next[action.ticker]
     }
   }

@@ -21,7 +21,7 @@ function seed() {
       sources: [{ provider: 'test', source: 'test', asOf: 'x', retrievedAt: 'x', currency: 'USD' }],
     }],
     [RESEARCH_KEYS.screens]: [{ id: 's', name: 'Value', criteria: { sectors: ['Technology'], ranges: { peRatio: { min: 1, max: 30 } } }, createdAt: '2026-01-01' }],
-    [RESEARCH_KEYS.rules]: [{ id: 'x', type: 'price', threshold: 5 }],
+    [RESEARCH_KEYS.rules]: [{ id: 'x', type: 'price', ticker: 'ARCL', threshold: 5, enabled: true }],
     [RESEARCH_KEYS.profile]: DEFAULT_PROFILE,
     [RESEARCH_KEYS.importMappings]: { core: { columns: { date: 'Date' }, dateFormat: 'ymd', decimal: '.' } },
     [RESEARCH_KEYS.netWorth]: { currency: 'USD', rates: { EUR: 1.1 }, items: [{ id: 'i', name: 'Car', kind: 'asset', value: 1, currency: 'USD' }] },
@@ -85,6 +85,36 @@ describe('backup', () => {
     await expect(decryptBackup(file, PASSPHRASE)).resolves.toEqual(data)
     const invalid = await encryptBackup({ [RESEARCH_KEYS.reports]: [{ ...report, ticker: 5 }] }, PASSPHRASE, 'now')
     await expect(decryptBackup(invalid, PASSPHRASE)).rejects.toThrow('contents are not valid')
+  })
+
+  it('validates complete alert rules and supported types', async () => {
+    const types = ['price', 'earnings', 'valuation', 'dividend', 'technical', 'concentration', 'macro']
+    const rules = types.map((type, index) => ({
+      id: `rule-${index}`,
+      type,
+      ticker: type === 'macro' || type === 'concentration' ? null : 'ARCL',
+      threshold: 5,
+      enabled: true,
+    }))
+    const validData = { [RESEARCH_KEYS.rules]: rules }
+    const validFile = await encryptBackup(validData, PASSPHRASE, 'now')
+    await expect(decryptBackup(validFile, PASSPHRASE)).resolves.toEqual(validData)
+
+    const rule = { id: 'rule', type: 'price', ticker: 'ARCL', threshold: 5, enabled: true }
+    const invalidRules = [
+      { type: 'price', ticker: 'ARCL', threshold: 5, enabled: true },
+      { id: 'rule', ticker: 'ARCL', threshold: 5, enabled: true },
+      { id: 'rule', type: 'price', threshold: 5, enabled: true },
+      { id: 'rule', type: 'price', ticker: 'ARCL', enabled: true },
+      { id: 'rule', type: 'price', ticker: 'ARCL', threshold: 5 },
+      { id: 'rule', type: 'price', ticker: { symbol: 'ARCL' }, threshold: 5, enabled: true },
+      { id: 'rule', type: 'price', ticker: 'ARCL', threshold: 5, enabled: 'true' },
+      { ...rule, type: 'unsupported' },
+    ]
+    for (const invalidRule of invalidRules) {
+      const file = await encryptBackup({ [RESEARCH_KEYS.rules]: [invalidRule] }, PASSPHRASE, 'now')
+      await expect(decryptBackup(file, PASSPHRASE)).rejects.toThrow(`contents are not valid (${RESEARCH_KEYS.rules})`)
+    }
   })
 
   it('rejects contents that would break or corrupt the app', async () => {

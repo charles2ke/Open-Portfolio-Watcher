@@ -49,7 +49,7 @@ export default function App() {
     if (!user || watches.length === 0) return
     let cancelled = false
     const startedIn = session.current
-    const isActive = () => session.current === startedIn && loadUser() !== null
+    const isActive = () => !cancelled && session.current === startedIn && loadUser() !== null
     void Promise.all(watches.map((watch) => fetchQuote(watch.symbol, tick, isActive))).then((results) => {
       if (cancelled) return
       setQuotes((current) => {
@@ -86,7 +86,9 @@ export default function App() {
   }, [])
 
   const handleRestored = useCallback(() => {
+    session.current += 1
     setWatches(loadWatches())
+    setQuotes({})
     setTheme(initialTheme())
     setDeliveries({})
     // Remounts the workspace so that every module reads the restored data.

@@ -158,6 +158,17 @@ describe('Import', () => {
 })
 
 describe('Activity', () => {
+  it('rejects future-dated activity before it changes the account', async () => {
+    show(held)
+    await openTab('Activity')
+    fill('Date', '9999-12-31')
+    fill('Security', 'REAL')
+    fill('New shares per share held', '2')
+    await click('Record')
+    expect(screen.getByRole('alert')).toHaveTextContent('Future-dated activity cannot be recorded yet.')
+    expect(latest[0]).toEqual(held)
+  })
+
   it('applies a split to shares and shows it in the history', async () => {
     show(held)
     await openTab('Activity')

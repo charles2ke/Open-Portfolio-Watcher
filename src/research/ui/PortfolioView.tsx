@@ -69,8 +69,8 @@ export function PortfolioView({
     [portfolio.positions, portfolio.prices, currency],
   )
   const holdings = useMemo(
-    () => buildHoldings(supportedPositions, portfolio.cash),
-    [supportedPositions, portfolio.cash],
+    () => buildHoldings(supportedPositions, portfolio.cash, currency),
+    [supportedPositions, portfolio.cash, currency],
   )
   const metrics = riskMetrics(holdings)
   const conc = concentration(holdings)
@@ -87,6 +87,7 @@ export function PortfolioView({
   const totalValue = omitted.length === 0
     ? holdings.reduce((sum, holding) => sum + holding.value, 0)
     : null
+  const riskUnavailable = totalValue === null || totalValue <= 0
   const matrix = correlationMatrix(
     supportedPositions.map((position) => position.ticker),
   )
@@ -200,6 +201,7 @@ export function PortfolioView({
               </p>
             ) : null}
             <p>No total value is shown for this portfolio.</p>
+            <p>Risk metrics and portfolio-wide analysis below are incomplete until every holding can be valued.</p>
             <div className="filters__row">
               {omitted.map((ticker) => (
                 <button
@@ -235,7 +237,7 @@ export function PortfolioView({
               formatNumber(holding.quantity, Number.isInteger(holding.quantity) ? 0 : 4),
               formatNumber(holding.price),
               formatNumber(holding.value, 0),
-              formatPercent(holding.weight * 100),
+              riskUnavailable ? NOT_AVAILABLE : formatPercent(holding.weight * 100),
               holding.sector,
               holding.currency,
               holding.ticker === 'CASH' ? null : (
@@ -259,22 +261,28 @@ export function PortfolioView({
       </Panel>
 
       <Panel title="Risk metrics">
+        {totalValue !== null && totalValue <= 0 ? (
+          <p className="empty">Portfolio weights, risk metrics and allocation analysis require positive net value.</p>
+        ) : null}
+        {omitted.length > 0 ? (
+          <p className="empty">Risk metrics are unavailable because holdings are omitted from the calculation.</p>
+        ) : null}
         <MetricGrid
           items={[
-            { label: 'Annualised volatility', value: formatPercent(metrics.annualVolatility) },
-            { label: 'Portfolio beta', value: formatNumber(metrics.beta, 3) },
-            { label: 'Maximum drawdown', value: formatPercent(metrics.maxDrawdown) },
-            { label: 'Value at risk (95%, daily)', value: formatPercent(metrics.valueAtRisk95) },
-            { label: 'Expected shortfall (95%)', value: formatPercent(metrics.expectedShortfall95) },
-            { label: 'Return/volatility ratio', value: formatNumber(metrics.sharpeLike, 3) },
+            { label: 'Annualised volatility', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(metrics.annualVolatility) },
+            { label: 'Portfolio beta', value: riskUnavailable ? NOT_AVAILABLE : formatNumber(metrics.beta, 3) },
+            { label: 'Maximum drawdown', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(metrics.maxDrawdown) },
+            { label: 'Value at risk (95%, daily)', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(metrics.valueAtRisk95) },
+            { label: 'Expected shortfall (95%)', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(metrics.expectedShortfall95) },
+            { label: 'Return/volatility ratio', value: riskUnavailable ? NOT_AVAILABLE : formatNumber(metrics.sharpeLike, 3) },
             {
               label: 'Days to liquidate',
-              value: metrics.liquidityDays === null ? NOT_AVAILABLE : formatNumber(metrics.liquidityDays),
+              value: riskUnavailable || metrics.liquidityDays === null ? NOT_AVAILABLE : formatNumber(metrics.liquidityDays),
             },
-            { label: 'Rate sensitivity score', value: formatNumber(metrics.rateSensitivity) },
-            { label: 'Largest position', value: formatPercent(conc.topPositionPercent) },
-            { label: 'Top five positions', value: formatPercent(conc.topFivePercent) },
-            { label: 'Herfindahl index', value: formatNumber(conc.herfindahl, 4) },
+            { label: 'Rate sensitivity score', value: riskUnavailable ? NOT_AVAILABLE : formatNumber(metrics.rateSensitivity) },
+            { label: 'Largest position', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(conc.topPositionPercent) },
+            { label: 'Top five positions', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(conc.topFivePercent) },
+            { label: 'Herfindahl index', value: riskUnavailable ? NOT_AVAILABLE : formatNumber(conc.herfindahl, 4) },
           ]}
         />
         <button
@@ -284,22 +292,35 @@ export function PortfolioView({
             onSaveReport(
               'Portfolio risk',
               null,
-              { positions: portfolio.positions.length, cash: portfolio.cash },
+              {
+                positions: portfolio.positions.length,
+                analyzedPositions: supportedPositions.length,
+                cash: portfolio.cash,
+                omittedHoldings: omitted.join(', '),
+                complete: riskUnavailable ? 'false' : 'true',
+                riskUnavailableReason: omitted.length > 0 ? 'Omitted holdings' : totalValue !== null && totalValue <= 0 ? 'Non-positive net value' : null,
+              },
               {
                 totalValue,
-                beta: metrics.beta,
-                annualVolatility: metrics.annualVolatility,
-                valueAtRisk95: metrics.valueAtRisk95,
-                maxDrawdown: metrics.maxDrawdown,
+                beta: riskUnavailable ? null : metrics.beta,
+                annualVolatility: riskUnavailable ? null : metrics.annualVolatility,
+                valueAtRisk95: riskUnavailable ? null : metrics.valueAtRisk95,
+                maxDrawdown: riskUnavailable ? null : metrics.maxDrawdown,
+                complete: riskUnavailable ? 'false' : 'true',
+                omittedHoldings: omitted.join(', '),
               },
             )
-            setStatus('Risk report saved.')
+            setStatus(omitted.length > 0
+              ? 'Risk report saved with unavailable metrics because holdings are omitted.'
+              : riskUnavailable ? 'Risk report saved with unavailable metrics because net value is not positive.'
+              : 'Risk report saved.')
           }}
         >
           Save risk report
         </button>
       </Panel>
 
+      {!riskUnavailable ? <>
       {(['sector', 'country', 'currency'] as const).map((key) => (
         <Panel key={key} title={`${key} exposure`}>
           <DataTable
@@ -364,6 +385,7 @@ export function PortfolioView({
         />
       </Panel>
 
+      </> : null}
       <Panel title="Investor profile">
         <div className="filters">
           <label>
@@ -489,7 +511,7 @@ export function PortfolioView({
         />
       </Panel>
 
-      <Panel title="Current versus target">
+      {!riskUnavailable ? <Panel title="Current versus target">
         <DataTable
           caption="Rebalancing plan"
           columns={['Asset class', 'Target', 'Current', 'Drift', 'Trade', 'Action']}
@@ -528,7 +550,7 @@ export function PortfolioView({
         <Disclaimer>
           Tax notes are general context about account types, not personalised tax advice.
         </Disclaimer>
-      </Panel>
+      </Panel> : null}
 
       <Panel title="Dividend income">
         <MetricGrid
@@ -555,7 +577,7 @@ export function PortfolioView({
         ) : null}
       </Panel>
 
-      <Panel title="Macro exposure">
+      {!riskUnavailable ? <Panel title="Macro exposure">
         <DataTable
           caption="Macro factor exposure"
           columns={['Factor', 'Sensitivity', 'Affected holdings', 'Mechanism']}
@@ -569,7 +591,7 @@ export function PortfolioView({
             ],
           }))}
         />
-      </Panel>
+      </Panel> : null}
 
       <Panel title="Transactions">
         <DataTable
