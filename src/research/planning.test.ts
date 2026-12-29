@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addMonths, incomeCalendar, previewTrade } from './planning'
 import { dividendSummary } from './dividends'
 import { defaultPortfolio } from './store'
-import { UNIVERSE } from './universe'
+import { getCompany, UNIVERSE } from './universe'
 
 describe('incomeCalendar', () => {
   it('clamps month ends', () => {
@@ -54,6 +54,17 @@ describe('previewTrade', () => {
     if ('error' in result) throw new Error(result.error)
     expect(result.after.cash).toBeCloseTo(-500 - result.cost, 2)
     expect(result.after.cash).toBeGreaterThan(-500)
+  })
+
+  it.each([0, -100])('rejects sale previews with net portfolio value %s', (equity) => {
+    const company = getCompany('ARCL')!
+    const price = company.prices[company.prices.length - 1].close
+    const result = previewTrade({
+      ...portfolio,
+      positions: [{ ticker: 'ARCL', quantity: 10 }],
+      cash: equity - 10 * price,
+    }, { ticker: 'ARCL', side: 'sell', quantity: 1 })
+    expect(result).toEqual({ error: 'Trade previews require positive net portfolio value for weights and risk estimates.' })
   })
 
   it('rejects a trade whose currency differs from the account currency', () => {

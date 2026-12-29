@@ -173,6 +173,131 @@ describe('tax report', () => {
     expect(report.lots.every((lot) => lot.cost === null)).toBe(true)
   })
 
+  it('withholds FIFO basis when differently priced same-day purchases have unknown order', () => {
+    const purchases = [
+      tx({ id: 'b1', date: '2024-01-01', quantity: 1, price: 100 }),
+      tx({ id: 'b2', date: '2024-01-01', quantity: 1, price: 200 }),
+    ]
+    for (const buys of [purchases, [...purchases].reverse()]) {
+      const portfolio = recordTransactions(account(), [
+        ...buys,
+        tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 1, price: 150 }),
+      ])
+      const report = buildTaxReport(portfolio, 'fifo')
+      expect(report.realised[0]).toMatchObject({ cost: null, gain: null })
+      expect(report.lots.every((lot) => lot.cost === null)).toBe(true)
+      expect(report.issues.join(' ')).toContain('same-day purchases with different per-share costs')
+    }
+  })
+
+  it('retains aggregate FIFO basis for a full same-day cohort disposal', () => {
+    const purchases = [
+      tx({ id: 'b1', date: '2024-01-01', quantity: 10, price: 10 }),
+      tx({ id: 'b2', date: '2024-01-01', quantity: 10, price: 20 }),
+    ]
+    for (const buys of [purchases, [...purchases].reverse()]) {
+      const portfolio = recordTransactions(account(), [
+        ...buys,
+        tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 20, price: 30 }),
+      ])
+      expect(buildTaxReport(portfolio, 'fifo').realised).toMatchObject([
+        { quantity: 20, cost: 300, gain: 300 },
+      ])
+    }
+
+    const partial = recordTransactions(account(), [
+      ...purchases,
+      tx({ id: 's2', date: '2024-01-02', type: 'sell', quantity: 10, price: 30 }),
+    ])
+    expect(buildTaxReport(partial, 'average').realised).toMatchObject([
+      { quantity: 10, cost: 150, gain: 150 },
+    ])
+  })
+
+  it('propagates same-day FIFO uncertainty through a ticker change', () => {
+    const { realised, lots } = replayLedger(
+      [
+        tx({ id: 'b1', date: '2024-01-01', quantity: 1, price: 100 }),
+        tx({ id: 'b2', date: '2024-01-01', quantity: 1, price: 200 }),
+        tx({
+          id: 'tc',
+          date: '2024-01-02',
+          type: 'ticker-change',
+          quantity: 0,
+          price: 0,
+          newTicker: 'NEW',
+        }),
+        tx({ id: 's1', ticker: 'NEW', date: '2024-01-03', type: 'sell', quantity: 1, price: 150 }),
+      ],
+      { method: 'fifo', base: 'USD' },
+    )
+    expect(realised[0]).toMatchObject({ ticker: 'NEW', cost: null, gain: null })
+    expect(lots).toEqual([{ ticker: 'NEW', acquired: '2024-01-01', quantity: 1, cost: null }])
+  })
+
+  it('recognises same-day FIFO ambiguity when ticker changes combine different securities', () => {
+    const transactions = [
+      tx({ id: 'b1', ticker: 'OLD', date: '2024-01-01', quantity: 1, price: 100 }),
+      tx({ id: 'b2', ticker: 'NEW', date: '2024-01-01', quantity: 1, price: 200 }),
+      tx({
+        id: 'tc', ticker: 'OLD', date: '2024-01-02', type: 'ticker-change',
+        quantity: 0, price: 0, newTicker: 'NEW',
+      }),
+    ]
+    for (const quantity of [1, 2]) {
+      const { realised, lots } = replayLedger(
+        [...transactions, tx({ ticker: 'NEW', date: '2024-01-03', type: 'sell', quantity, price: 150 })],
+        { method: 'fifo', base: 'USD' },
+      )
+      expect(realised[0].cost).toBe(quantity === 1 ? null : 300)
+      if (quantity === 1) expect(lots[0].cost).toBeNull()
+    }
+  })
+
+  it('retains a renamed lot after an earlier same-day destination lot was fully sold', () => {
+    const { lots } = replayLedger([
+      tx({ id: 'b1', ticker: 'OLD', date: '2024-01-01', quantity: 1 }),
+      tx({ id: 'b2', ticker: 'NEW', date: '2024-01-01', quantity: 1 }),
+      tx({ id: 's1', ticker: 'NEW', date: '2024-01-02', type: 'sell', quantity: 1 }),
+      tx({
+        id: 'tc', ticker: 'OLD', date: '2024-01-03', type: 'ticker-change',
+        quantity: 0, price: 0, newTicker: 'NEW',
+      }),
+    ], { method: 'fifo', base: 'USD' })
+    expect(lots).toEqual([{ ticker: 'NEW', acquired: '2024-01-01', quantity: 1, cost: 100 }])
+  })
+
+  it('keeps cohort basis unknown when a same-day purchase has no exchange rate', () => {
+    const { realised } = replayLedger([
+      tx({ id: 'b1', date: '2024-01-01', quantity: 1, price: 100 }),
+      tx({ id: 'b2', date: '2024-01-01', quantity: 1, price: 200, currency: 'EUR' }),
+      tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 2, price: 150 }),
+    ], { method: 'fifo', base: 'USD' })
+    expect(realised[0].cost).toBeNull()
+  })
+
+  it('coalesces all same-day lots when a later purchase has a different cost', () => {
+    const { realised, lots } = replayLedger([
+      tx({ id: 'b1', date: '2024-01-01', quantity: 1, price: 100 }),
+      tx({ id: 'b2', date: '2024-01-01', quantity: 1, price: 100 }),
+      tx({ id: 'b3', date: '2024-01-01', quantity: 1, price: 200 }),
+      tx({ id: 'b4', date: '2024-01-01', quantity: 1, price: 300 }),
+      tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 1, price: 150 }),
+    ], { method: 'fifo', base: 'USD' })
+    expect(realised[0].cost).toBeNull()
+    expect(lots).toMatchObject([{ quantity: 3, cost: null }])
+  })
+
+  it('does not treat floating-point noise in equal per-share costs as FIFO ambiguity', () => {
+    const { realised, issues } = replayLedger([
+      tx({ id: 'b1', date: '2024-01-01', quantity: 3, price: 0.1 }),
+      tx({ id: 'b2', date: '2024-01-01', quantity: 1, price: 0.1 }),
+      tx({ id: 's1', date: '2024-01-02', type: 'sell', quantity: 1, price: 1 }),
+    ], { method: 'fifo', base: 'USD' })
+    expect(realised[0]).toMatchObject({ cost: 0.1, gain: 0.9 })
+    expect(issues).toEqual([])
+  })
+
   it('keeps other tickers intact and reports same-day ambiguity once across multiple sales', () => {
     const { lots, realised, issues } = replayLedger(
       [
@@ -299,6 +424,32 @@ describe('corporate actions', () => {
       { method: 'fifo', base: 'USD' },
     )
     expect(lotPositions(lots)).toEqual([{ ticker: 'ACME', quantity: 5 }])
+  })
+
+  it('tracks only surviving lots affected by corporate actions', () => {
+    const actionAffectedTickers = new Set<string>()
+    const { lots } = replayLedger([
+      tx({ id: 'b1', date: '2024-01-01', quantity: 1 }),
+      tx({ id: 'sp', date: '2024-01-02', type: 'split', ratio: 2 }),
+      tx({ id: 'b2', date: '2024-01-03', quantity: 1 }),
+      tx({ id: 's1', date: '2024-01-04', type: 'sell', quantity: 2 }),
+    ], { method: 'fifo', base: 'USD', actionAffectedTickers })
+    expect(lots).toMatchObject([{ ticker: 'ACME', quantity: 1 }])
+    expect([...actionAffectedTickers]).toEqual([])
+  })
+
+  it('tracks affected lots inserted before more recent acquisitions', () => {
+    const actionAffectedTickers = new Set<string>()
+    const { lots } = replayLedger([
+      tx({ id: 'b1', ticker: 'OLD', date: '2024-01-01', quantity: 1 }),
+      tx({ id: 'b2', ticker: 'NEW', date: '2024-01-02', quantity: 1 }),
+      tx({
+        id: 'tc', ticker: 'OLD', date: '2024-01-03', type: 'ticker-change',
+        quantity: 0, price: 0, newTicker: 'NEW',
+      }),
+    ], { method: 'fifo', base: 'USD', actionAffectedTickers })
+    expect(lots.map((lot) => lot.acquired)).toEqual(['2024-01-01', '2024-01-02'])
+    expect([...actionAffectedTickers]).toEqual(['NEW'])
   })
 
   it('inserts a nullable-acquisition spin-off lot before later dated lots', () => {
@@ -653,6 +804,28 @@ describe('hand-edited positions with recorded history', () => {
     expect(openingBalances(without(start, 'ACME'))).toEqual([{ ticker: 'ACME', quantity: 100 }])
     const sold = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 100 }] }), [sale])
     expect(openingBalances(sold)).toEqual([{ ticker: 'ACME', quantity: 100 }])
+  })
+
+  it('preserves consumed opening shares when the remaining position is manually removed', () => {
+    const start = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 10 }] }), [
+      tx({ id: 'b1', date: '2024-01-01', quantity: 10, price: 100 }),
+      tx({ id: 's1', date: '2024-02-01', type: 'sell', quantity: 15, price: 150 }),
+    ])
+    const removed = { ...start, positions: [] }
+    expect(openingBalances(removed)).toEqual([{ ticker: 'ACME', quantity: 10 }])
+    const report = buildTaxReport(removed, 'fifo')
+    expect(report.realised.map((entry) => entry.gain)).toEqual([null, 250])
+    expect(report.issues.join(' ')).toContain('does not match')
+  })
+
+  it('preserves consumed opening shares after a partial manual reduction', () => {
+    const start = recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 10 }] }), [
+      tx({ id: 'b1', date: '2024-01-01', quantity: 5, price: 100 }),
+      tx({ id: 's1', date: '2024-02-01', type: 'sell', quantity: 5, price: 150 }),
+    ])
+    const edited = { ...start, positions: [{ ticker: 'ACME', quantity: 3 }] }
+    expect(openingBalances(edited)).toEqual([{ ticker: 'ACME', quantity: 5 }])
+    expect(buildTaxReport(edited, 'fifo').issues.join(' ')).toContain('does not match')
   })
 
   it('treats shares added by hand as an opening balance, but not across a split', () => {

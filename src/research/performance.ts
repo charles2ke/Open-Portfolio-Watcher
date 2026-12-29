@@ -17,8 +17,9 @@ import type { Portfolio, Position } from './types'
 /**
  * Return measurement for the invested part of an account. Purchases are money
  * in; sales and dividends are money out. A cash balance is not included. When
- * a price or exchange rate is missing, or an endpoint price is not dated at
- * the valuation date, the affected result is `null` and `reasons` explains why.
+ * a price or exchange rate is missing, an endpoint price is not dated at the
+ * valuation date, or a sample price does not reflect a recorded corporate
+ * action, the affected result is `null` and `reasons` explains why.
  */
 
 export interface CashFlow {
@@ -153,10 +154,20 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
         .join(', ')}.`,
     )
   }
+  const actionTickers = new Set<string>()
+  const replayedAtEnd = replayLedger(transactions, { method: 'fifo', base, openings, actionAffectedTickers: actionTickers })
+  const actionPriceIssues = portfolio.positions
+    .filter(({ ticker, quantity }) => quantity !== 0 && actionTickers.has(ticker)
+      && portfolio.prices?.[ticker] === undefined && getCompany(ticker) !== undefined)
+    .map(({ ticker }) => ticker)
+  if (actionPriceIssues.length > 0) {
+    reasons.push(
+      `Performance is not available because sample endpoint prices do not reflect recorded corporate actions for ${actionPriceIssues.join(', ')}; enter action-consistent prices dated ${end}.`,
+    )
+  }
   const hasFutureEndpointPrice = endpointPriceIssues.some(({ timing }) => timing === 'future-dated')
-  const replayedAtEnd = replayLedger(transactions, { method: 'fifo', base, openings })
   const endValuation = hasFutureActivity ? null : valueOf(portfolio.positions, priceNow)
-  const rawEnd = hasFutureEndpointPrice ? null : endValuation
+  const rawEnd = hasFutureEndpointPrice || actionPriceIssues.length > 0 ? null : endValuation
   if (hasFutureActivity) {
     reasons.push(`Transactions dated after ${end} are excluded; performance is not available until the valuation date catches up.`)
   }

@@ -100,13 +100,19 @@ from each product. Map the columns by hand if yours differs.
 
 - **Lots** — FIFO or average cost. Buy fees are added to the cost and sell fees are taken off the
   proceeds. Foreign trades use the exchange rate recorded on each transaction; without one, the gain is
-  "not available".
+  "not available". A partial FIFO disposal from same-day purchases with different per-share costs has
+  unavailable basis because acquisition times are not retained; selling the intact cohort retains its
+  known aggregate basis.
 - **Not covered** — wash sales, short sales, and country-specific tax rules. Mergers are stock-for-stock;
   record a cash merger as a sale. The report is a working paper for you or your accountant, not tax advice.
 - **Returns** — cover investments, not the cash balance. The time-weighted return needs a daily price
   history, which only the sample securities have. For real securities the app shows the money-weighted
   (IRR) and Modified Dietz returns when all active holdings have prices dated on the valuation date;
   stale or future-dated endpoint prices make performance returns unavailable.
+  Sample prices do not reflect recorded corporate actions, so affected holdings require an
+  action-consistent manual endpoint price before gain and returns are available.
+- **Trade previews** — weights and risk estimates require positive net portfolio value; previews are
+  rejected when cash liabilities leave the portfolio with zero or negative equity.
 
 ## Data honesty
 

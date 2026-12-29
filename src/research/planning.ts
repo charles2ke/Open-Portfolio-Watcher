@@ -116,9 +116,14 @@ export function previewTrade(
     ...portfolio.positions.filter((position) => position.ticker !== ticker),
     { ticker, quantity: held + change },
   ].filter((position) => position.quantity > 0)
+  const before = snapshot(portfolio.positions, portfolio.cash, ticker, base)
+  const after = snapshot(positions, roundTo(portfolio.cash - cost), ticker, base)
+  if (before.totalValue <= 0 || after.totalValue <= 0) {
+    return { error: 'Trade previews require positive net portfolio value for weights and risk estimates.' }
+  }
   return {
-    before: snapshot(portfolio.positions, portfolio.cash, ticker, base),
-    after: snapshot(positions, roundTo(portfolio.cash - cost), ticker, base),
+    before,
+    after,
     cost,
   }
 }

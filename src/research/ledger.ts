@@ -165,9 +165,10 @@ export function replayLedger(
     base: string
     openings?: Position[]
     openingDisposals?: { ticker: string; date: string; quantity: number }[]
+    actionAffectedTickers?: Set<string>
   },
 ): LedgerResult {
-  const { method, base, openings = [], openingDisposals } = options
+  const { method, base, openings = [], openingDisposals, actionAffectedTickers } = options
   let lots: Lot[] = []
   const realised: RealisedGain[] = []
   const dividends: DividendReceipt[] = []
@@ -184,20 +185,51 @@ export function replayLedger(
   for (const [key, types] of tradeTypesByDay) {
     if (types.has('buy') && types.has('sell')) sameDayTrades.add(key)
   }
+  const ambiguousFifoLots = new WeakSet<Lot>()
+  const actionAffectedLots = new WeakSet<Lot>()
+  const fifoCohorts = new Map<string, Lot>()
   const allocatedCosts = new Map<string, { raw: number; rounded: number }>()
   const openingQuantities = new WeakMap<Lot, number>()
   const reportedAmbiguities = new Set<string>()
+  const reportedCohorts = new Set<string>()
+  const cohortKey = (lot: Lot) => `${lot.acquired}\u0000${lot.ticker}`
 
   /** FIFO keeps acquisition order; average cost keeps one pool per security. */
-  const addLot = (lot: Lot, openingQuantity = 0) => {
-    const pool = method === 'average' ? lots.find((entry) => entry.ticker === lot.ticker) : undefined
+  const addLot = (lot: Lot, openingQuantity = 0, ambiguousFifoCohort = false, actionAffected = false) => {
+    const key = method === 'fifo' && lot.acquired !== null ? cohortKey(lot) : undefined
+    const pool = method === 'average'
+      ? lots.find((entry) => entry.ticker === lot.ticker)
+      : key === undefined ? undefined : fifoCohorts.get(key)
     if (pool) {
+      if (key !== undefined) {
+        const unitCost = (entry: Lot) => entry.cost === null ? null : entry.cost / entry.quantity
+        const poolUnitCost = unitCost(pool)
+        const lotUnitCost = unitCost(lot)
+        const differentCost = poolUnitCost === null || lotUnitCost === null
+          ? poolUnitCost !== lotUnitCost
+          : Math.abs(poolUnitCost - lotUnitCost) >
+            Number.EPSILON * 8 * Math.max(Math.abs(poolUnitCost), Math.abs(lotUnitCost))
+        const ambiguous = ambiguousFifoCohort || ambiguousFifoLots.has(pool) || differentCost
+        if (ambiguous) {
+          ambiguousFifoLots.add(pool)
+          if (!reportedCohorts.has(key)) {
+            issues.push(
+              `${lot.ticker} has same-day purchases with different per-share costs on ${lot.acquired}; individual FIFO order is unknown, so a partial disposal has unavailable basis while a full-cohort disposal retains aggregate basis.`,
+            )
+            reportedCohorts.add(key)
+          }
+        }
+      }
       pool.cost = pool.cost === null || lot.cost === null ? null : pool.cost + lot.cost
       pool.quantity += lot.quantity
       openingQuantities.set(pool, openingQuantities.get(pool)! + openingQuantity)
+      if (actionAffected) actionAffectedLots.add(pool)
       return
     }
     const next = method === 'average' ? { ...lot, acquired: null } : lot
+    if (key !== undefined) fifoCohorts.set(key, next)
+    if (ambiguousFifoCohort) ambiguousFifoLots.add(next)
+    if (actionAffected) actionAffectedLots.add(next)
     const last = lots[lots.length - 1]
     if (last === undefined || (last.acquired ?? '') <= (next.acquired ?? '')) {
       lots.push(next)
@@ -250,6 +282,7 @@ export function replayLedger(
       if (remaining <= EPSILON) break
       const sold = Math.min(lot.quantity, remaining)
       const consumesLot = lot.quantity - sold <= EPSILON
+      if (ambiguousFifoLots.has(lot) && !consumesLot) lot.cost = null
       const cost = lot.cost === null ? null : consumesLot ? lot.cost : lot.cost * (sold / lot.quantity)
       const trackedOpening = openingQuantities.get(lot)!
       const soldOpening = consumesLot ? trackedOpening : trackedOpening * (sold / lot.quantity)
@@ -259,6 +292,9 @@ export function replayLedger(
       lot.cost = scaled(lot.cost, 1 - sold / lot.quantity)
       lot.quantity -= sold
       remaining -= sold
+      if (consumesLot && method === 'fifo' && lot.acquired !== null) {
+        fifoCohorts.delete(cohortKey(lot))
+      }
     }
     if (remaining > EPSILON) {
       dispose(null, remaining, null, true)
@@ -292,6 +328,7 @@ export function replayLedger(
       for (const lot of affected) {
         lot.quantity *= ratio
         openingQuantities.set(lot, openingQuantities.get(lot)! * ratio)
+        actionAffectedLots.add(lot)
       }
       return
     }
@@ -301,16 +338,22 @@ export function replayLedger(
         addLot(
           { ...lot, ticker: newTicker, quantity: lot.quantity * ratio, cost: scaled(lot.cost, costShare) },
           openingQuantity * ratio,
+          ambiguousFifoLots.has(lot),
+          true,
         )
         lot.cost = scaled(lot.cost, 1 - costShare)
+        actionAffectedLots.add(lot)
       }
       return
     }
     lots = lots.filter((lot) => lot.ticker !== ticker)
     for (const lot of affected) {
+      if (method === 'fifo' && lot.acquired !== null) fifoCohorts.delete(cohortKey(lot))
       addLot(
         { ...lot, ticker: newTicker, quantity: lot.quantity * ratio },
         openingQuantities.get(lot)! * ratio,
+        ambiguousFifoLots.has(lot),
+        true,
       )
     }
   }
@@ -348,6 +391,12 @@ export function replayLedger(
       })
     }
   }
+  if (actionAffectedTickers) {
+    actionAffectedTickers.clear()
+    for (const lot of lots) {
+      if (actionAffectedLots.has(lot)) actionAffectedTickers.add(lot.ticker)
+    }
+  }
   return { lots, realised, dividends, issues }
 }
 
@@ -381,8 +430,10 @@ export function openingBalances(portfolio: Portfolio): Position[] {
       const held = quantityOf(positions, ticker)
       const change = held - quantityOf(recorded, ticker)
       if (Math.abs(change) <= 1e-6 || linked.has(ticker)) return { ticker, quantity: opening }
-      if (split.has(ticker)) {
-        if (held !== 0 || opening <= EPSILON) return { ticker, quantity: opening }
+      if (split.has(ticker) && (held !== 0 || opening <= EPSILON)) {
+        return { ticker, quantity: opening }
+      }
+      if (opening > EPSILON) {
         const openingDisposals: { ticker: string; date: string; quantity: number }[] = []
         replayLedger(transactions, {
           method: 'fifo',
@@ -397,7 +448,10 @@ export function openingBalances(portfolio: Portfolio): Position[] {
             .reduce((product, transaction) => product * (transaction.ratio ?? 1), 1)
           consumed += disposal.quantity / ratio
         }
-        return { ticker, quantity: roundTo(Math.min(opening, consumed), 8) }
+        return {
+          ticker,
+          quantity: roundTo(held === 0 ? Math.min(opening, consumed) : Math.max(opening + change, consumed), 8),
+        }
       }
       return { ticker, quantity: roundTo(opening + change, 8) }
     })

@@ -236,6 +236,95 @@ describe('measurePerformance', () => {
     expect(measure(old, AS_OF).reasons.join(' ')).toContain('before the sample price history')
   })
 
+  it.each([2, 0.5])('withholds sample endpoint valuation and returns after a %s split', (ratio) => {
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: '2025-06-02', quantity: 10, price: closeOn('ARCL', '2025-06-02')! }),
+      tx({ ticker: 'ARCL', date: '2025-07-01', type: 'split', ratio }),
+    ])
+    const result = measure(portfolio, AS_OF)
+    expect(result).toMatchObject({
+      endValue: null, gain: null, timeWeighted: null, moneyWeighted: null, modifiedDietz: null,
+    })
+    expect(result.reasons.join(' ')).toContain('sample endpoint prices do not reflect recorded corporate actions for ARCL')
+  })
+
+  it.each(['2025-06-01', '2025-06-02'])(
+    'does not reject sample prices when a split on %s precedes the first purchase',
+    (splitDate) => {
+      const buyDate = '2025-06-02'
+      const portfolio = recordTransactions(account(), [
+        tx({ ticker: 'ARCL', date: buyDate, quantity: 10, price: closeOn('ARCL', buyDate)! }),
+        tx({ ticker: 'ARCL', date: splitDate, type: 'split', ratio: 2 }),
+      ])
+      const result = measure(portfolio, AS_OF)
+      expect(portfolio.positions).toEqual([{ ticker: 'ARCL', quantity: 10 }])
+      expect(result.endValue).not.toBeNull()
+      expect(result.gain).not.toBeNull()
+      expect(result.moneyWeighted).not.toBeNull()
+      expect(result.modifiedDietz).not.toBeNull()
+      expect(result.reasons.join(' ')).not.toContain('sample endpoint prices do not reflect')
+    },
+  )
+
+  it('uses an action-consistent manual endpoint but still withholds daily returns', () => {
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: '2025-06-02', quantity: 10, price: 100 }),
+      tx({ ticker: 'ARCL', date: '2025-07-01', type: 'split', ratio: 2 }),
+    ])
+    const manual = { ARCL: { price: 50, currency: 'USD', asOf: AS_OF, source: 'You' } }
+    const result = measure({ ...portfolio, prices: manual }, AS_OF)
+    expect(result).toMatchObject({ endValue: 1000, gain: 0, modifiedDietz: 0, timeWeighted: null })
+    expect(result.moneyWeighted).toBeCloseTo(0)
+    const stale = measure({ ...portfolio, prices: { ARCL: { ...manual.ARCL, asOf: '2025-06-30' } } }, AS_OF)
+    expect(stale).toMatchObject({ gain: null, moneyWeighted: null, modifiedDietz: null, timeWeighted: null })
+    expect(stale.reasons.join(' ')).toContain('stale')
+  })
+
+  it.each(['ticker-change', 'merger', 'spin-off'] as const)(
+    'withholds affected sample prices for linked %s holdings',
+    (type) => {
+      const portfolio = recordTransactions(account(), [
+        tx({ ticker: 'ARCL', date: '2025-06-02', quantity: 10, price: 100 }),
+        tx({ ticker: 'ARCL', date: '2025-07-01', type, newTicker: 'NBLA', ratio: 1, costShare: 0.5 }),
+      ])
+      const result = measure(portfolio, AS_OF)
+      expect(result).toMatchObject({ endValue: null, gain: null, moneyWeighted: null, modifiedDietz: null })
+      expect(result.reasons.join(' ')).toContain('NBLA')
+      if (type === 'spin-off') expect(result.reasons.join(' ')).toContain('ARCL')
+    },
+  )
+
+  it('does not reject unaffected or fully liquidated sample holdings', () => {
+    const portfolio = recordTransactions(account(), [
+      tx({ ticker: 'ARCL', date: '2025-06-02', quantity: 10, price: 100 }),
+      tx({ ticker: 'ARCL', date: '2025-07-01', type: 'split', ratio: 2 }),
+      tx({ ticker: 'ARCL', date: '2025-08-01', type: 'sell', quantity: 20, price: 50 }),
+      tx({ ticker: 'NBLA', date: '2025-09-01', quantity: 1, price: 100 }),
+    ])
+    const result = measure(portfolio, AS_OF)
+    expect(result.endValue).not.toBeNull()
+    expect(result.gain).not.toBeNull()
+    expect(result.reasons.join(' ')).not.toContain('sample endpoint prices do not reflect')
+  })
+
+  it('clears the action price restriction after full liquidation and repurchase of the same ticker', () => {
+    const entries = [
+      tx({ ticker: 'ARCL', date: '2025-06-02', quantity: 10, price: 100 }),
+      tx({ ticker: 'ARCL', date: '2025-07-01', type: 'split', ratio: 2 }),
+      tx({ ticker: 'ARCL', date: '2025-08-01', type: 'sell', quantity: 20, price: 50 }),
+      tx({ ticker: 'ARCL', date: '2025-09-01', quantity: 1, price: closeOn('ARCL', '2025-09-01')! }),
+    ]
+    const result = measure(recordTransactions(account(), entries), AS_OF)
+    expect(result.endValue).not.toBeNull()
+    expect(result.gain).not.toBeNull()
+    expect(result.reasons.join(' ')).not.toContain('sample endpoint prices do not reflect')
+
+    const partialSale = entries.map((entry) => entry.type === 'sell' ? { ...entry, quantity: 19 } : entry)
+    const partial = measure(recordTransactions(account(), partialSale), AS_OF)
+    expect(partial.endValue).toBeNull()
+    expect(partial.reasons.join(' ')).toContain('sample endpoint prices do not reflect')
+  })
+
   it('reports no rate of return for a holding bought on the valuation day', () => {
     const today = { ...recordTransactions(account(), [tx({ date: '2026-01-01' })]), prices: priced(100) }
     expect(measure(today)).toMatchObject({ gain: 0, modifiedDietz: null })
