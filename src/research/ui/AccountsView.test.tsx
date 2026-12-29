@@ -430,6 +430,25 @@ describe('Net worth', () => {
   })
 })
 
+describe('Live price observation date', () => {
+  it.each([
+    [{ asOf: '2025-12-31' }, '2025-12-31'],
+    [{}, ''],
+  ])('saves the provider date rather than today: %j', async (extra, asOf) => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ price: 130, currency: 'USD', series: [130], ...extra }),
+    }))
+    show(held)
+    await openTab('Net worth')
+    await click('Get live price')
+    await screen.findByDisplayValue('130')
+    await click('Save price')
+    expect(latest[0].prices?.REAL.asOf).toBe(asOf)
+  })
+})
+
 describe('Live price without a currency', () => {
   it('asks for the currency instead of assuming dollars', async () => {
     vi.stubEnv('VITE_MARKET_PROVIDER', 'finnhub')

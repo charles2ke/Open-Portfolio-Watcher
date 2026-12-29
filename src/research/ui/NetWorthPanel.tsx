@@ -42,6 +42,8 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
     value: '',
     currency: baseCurrency(portfolio),
     source: BY_HAND,
+    /** The provider's observation date of a live quote; empty when it reports none. */
+    quotedOn: '',
   })
   const [error, setError] = useState('')
   const priceRequest = useRef(0)
@@ -117,7 +119,15 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
       () => {
         onChangePortfolio({
           ...portfolio,
-          prices: { ...portfolio.prices, [price.ticker]: { price: value, currency, asOf: today, source: price.source } },
+          prices: {
+            ...portfolio.prices,
+            [price.ticker]: {
+              price: value,
+              currency,
+              asOf: price.source === BY_HAND ? today : price.quotedOn,
+              source: price.source,
+            },
+          },
         })
         setPrice({ ...price, value: '', source: BY_HAND })
       },
@@ -136,6 +146,7 @@ export function NetWorthPanel({ portfolio, portfolios, settings, today, onChange
     } else setError('')
     if (quote) {
       setPrice({
+        quotedOn: quote.asOf ?? '',
         ticker: price.ticker,
         value: String(quote.price),
         currency: quote.currencyAssumed ? '' : quote.currency,

@@ -122,6 +122,24 @@ describe('parseCustom', () => {
   })
 })
 
+describe('quote observation dates', () => {
+  const alpha = (day: string) => ({ 'Global Quote': { '05. price': '110', '08. previous close': '100', '07. latest trading day': day } })
+
+  it('keeps the date each provider reports', () => {
+    const time = new Date(2026, 8, 18, 12).getTime() / 1000
+    expect(parseFinnhub({ c: 110, pc: 100, t: time }, 'MSFT')?.asOf).toBe('2026-09-18')
+    expect(parseAlphaVantage(alpha('2026-09-18'), 'MSFT')?.asOf).toBe('2026-09-18')
+    expect(parseCustom({ price: 110, series: [110], asOf: '2026-09-18' }, 'MSFT')?.asOf).toBe('2026-09-18')
+  })
+
+  it('leaves the date unknown when it is missing or invalid', () => {
+    expect(parseFinnhub({ c: 110, pc: 100, t: 0 }, 'MSFT')).not.toHaveProperty('asOf')
+    for (const day of ['18/09/2026', '2026-02-30', '2026-99-99']) {
+      expect(parseAlphaVantage(alpha(day), 'MSFT')).not.toHaveProperty('asOf')
+    }
+  })
+})
+
 describe('resolveQuoteSource', () => {
   it('returns null in demo mode', () => {
     expect(resolveQuoteSource({})).toBeNull()

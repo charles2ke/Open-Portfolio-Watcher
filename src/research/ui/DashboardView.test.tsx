@@ -93,8 +93,9 @@ describe('DashboardView', () => {
     await userEvent.click(watchButton)
     expect(onOpenCompany).toHaveBeenCalledWith('CNVX')
 
-    await userEvent.click(screen.getByRole('button', { name: 'VLGR' }))
-    expect(onOpenCompany).toHaveBeenCalledWith('VLGR')
+    for (const button of screen.getAllByRole('button', { name: 'ORBP' })) await userEvent.click(button)
+    expect(onOpenCompany).toHaveBeenCalledWith('ORBP')
+    expect(screen.getByText('Total value').parentElement).not.toHaveTextContent('Not available')
   })
 
   it('shows empty states when reports, screens and alerts are absent', () => {

@@ -40,7 +40,7 @@ export function defaultPortfolio(): Portfolio {
       { ticker: 'NBLA', quantity: 140 },
       { ticker: 'MDCR', quantity: 260 },
       { ticker: 'AQFL', quantity: 400 },
-      { ticker: 'VLGR', quantity: 180 },
+      { ticker: 'ORBP', quantity: 180 },
     ],
     transactions: [],
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { localDate } from '../format'
 import { PortfolioView } from './PortfolioView'
 import { DEFAULT_PROFILE, defaultPortfolio } from '../store'
 import { NOT_AVAILABLE } from '../format'
@@ -42,6 +43,7 @@ describe('PortfolioView', () => {
     const added = onChangePortfolio.mock.calls[0][0] as Portfolio
     expect(added.positions.some((position) => position.ticker === 'CNVX')).toBe(true)
     expect(added.transactions).toHaveLength(1)
+    expect(added.transactions?.[0].date).toBe(localDate())
 
     await userEvent.type(screen.getByLabelText('Ticker'), 'ARCL')
     fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: '5' } })

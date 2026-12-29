@@ -6,10 +6,13 @@ import {
   isCorporateAction,
   isIsoDate,
   openingBalances,
+  replayBasis,
   recordTransactions,
+  replayLedger,
   transactionCurrency,
   transactionRate,
   validateTransaction,
+  withLinkedTickers,
 } from './ledger'
 import { getCompany } from './universe'
 import type { Portfolio, Transaction, TransactionType } from './types'
@@ -346,6 +349,17 @@ function readRow(
     if (type === 'sell' && numbers.amount < 0 && gross - fee >= 0) {
       return { error: 'The sell amount looks like a reversal. Use positive net proceeds or a negative amount only when fees exceed the sale value.' }
     }
+    // Allow for the broker rounding the total, the unit price and fractional quantities.
+    const places = (field: ImportField) => text(field).split(mapping.decimal)[1]?.replace(/\D/g, '').length ?? 0
+    const tolerance = 0.01 + quantity * 0.5 * 10 ** -Math.max(2, places('price')) +
+      (places('quantity') > 0 ? price * 0.5 * 10 ** -Math.max(3, places('quantity')) : 0)
+    const agrees = (value: number, expected: number) => Math.abs(value - expected) <= tolerance
+    const total = Math.abs(numbers.amount)
+    if (!agrees(total, gross) && !(type === 'buy' ? agrees(total, gross + fee) : agrees(numbers.amount, gross - fee))) {
+      return {
+        error: `The total amount “${text('amount')}” does not match the quantity, price and fee. Correct the row, or leave the total amount column unmapped if it is in another currency.`,
+      }
+    }
   }
   const transaction: Transaction = {
     id,
@@ -437,18 +451,47 @@ export function previewImport(
     }
     return { line: row.line, status: 'new', message: 'Ready to import.', transaction: result.transaction }
   })
-  const added = rows.flatMap((row) =>
+  const importable = (row: ImportRow) =>
     (row.status === 'new' || (includeDuplicates && row.status === 'duplicate')) && row.transaction
       ? [row.transaction]
-      : [],
-  )
+      : []
+  const oversold = oversoldTickers(portfolio, rows.flatMap(importable))
+  const checked = rows.map((row): ImportRow => {
+    const [transaction] = importable(row)
+    if (!transaction || !(transaction.type === 'buy' || transaction.type === 'sell' || isCorporateAction(transaction.type))) {
+      return row
+    }
+    if (!oversold.has(transaction.ticker) && !oversold.has(transaction.newTicker ?? '')) return row
+    return {
+      line: row.line,
+      status: 'error',
+      message: `Not imported: ${transaction.ticker} would have more shares sold than were held. Add the earlier purchases or the opening position first. Short sales are not supported.`,
+      transaction: null,
+    }
+  })
+  const added = checked.flatMap(importable)
   return {
-    rows,
+    rows: checked,
     added,
-    duplicates: rows.filter((row) => row.status === 'duplicate').length,
-    errors: rows.filter((row) => row.status === 'error').length,
+    duplicates: checked.filter((row) => row.status === 'duplicate').length,
+    errors: checked.filter((row) => row.status === 'error').length,
     warnings: importWarnings(added, portfolio),
   }
+}
+
+/** Securities, with any linked by corporate actions, that the new rows would leave shorter of shares. */
+function oversoldTickers(portfolio: Portfolio, added: Transaction[]): Set<string> {
+  const { history, from } = replayBasis(portfolio)
+  const shortfalls = (transactions: Transaction[]) => {
+    const found = new Map<string, number>()
+    replayLedger(transactions, { method: 'fifo', base: '', openings: from, shortfalls: found })
+    return found
+  }
+  const before = shortfalls(history)
+  const worse = [...shortfalls([...history, ...added])]
+    .filter(([ticker, quantity]) => quantity - (before.get(ticker) ?? 0) > 1e-6)
+    .map(([ticker]) => ticker)
+  return withLinkedTickers(new Set(worse), [...portfolio.transactions, ...added])
 }
 
 function importWarnings(added: Transaction[], portfolio: Portfolio): string[] {

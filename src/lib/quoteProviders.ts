@@ -1,6 +1,7 @@
 import type { Quote } from './types'
 import { percentChange, roundTo } from './numbers'
 import { isSecureEndpoint } from './endpoints'
+import { localDate } from '../research/format'
 
 /** Market data vendors the app can talk to directly from the browser. */
 export type QuoteProvider = 'finnhub' | 'alphavantage' | 'custom'
@@ -33,6 +34,7 @@ function buildQuote(
   previousClose: number,
   currency: string | null,
   series: number[],
+  asOf: string | null,
 ): Quote {
   return {
     symbol,
@@ -42,7 +44,15 @@ function buildQuote(
     currency: currency ?? 'USD',
     ...(currency === null ? { currencyAssumed: true } : {}),
     series,
+    ...(asOf === null ? {} : { asOf }),
   }
+}
+
+/** A calendar date in `YYYY-MM-DD` form, or `null` for anything else. */
+function isoDate(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const time = Date.parse(value)
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value) ? value : null
 }
 
 /**
@@ -58,7 +68,10 @@ export function parseFinnhub(payload: unknown, symbol: string): Quote | null {
   if (price === null || price === 0 || previousClose === null || previousClose === 0) return null
   const series = [previousClose, numeric(data.o), numeric(data.l), numeric(data.h), price]
     .filter((value): value is number => value !== null && value !== 0)
-  return buildQuote(symbol, price, previousClose, null, series)
+  // `t` is the quote time in Unix seconds.
+  const time = numeric(data.t)
+  const asOf = time === null || time <= 0 ? null : localDate(new Date(time * 1000))
+  return buildQuote(symbol, price, previousClose, null, series, asOf)
 }
 
 /**
@@ -82,7 +95,7 @@ export function parseAlphaVantage(payload: unknown, symbol: string): Quote | nul
     numeric(quote['03. high']),
     price,
   ].filter((value): value is number => value !== null && value !== 0)
-  return buildQuote(symbol, price, previousClose, null, series)
+  return buildQuote(symbol, price, previousClose, null, series, isoDate(quote['07. latest trading day']))
 }
 
 interface CustomPayload {
@@ -90,6 +103,7 @@ interface CustomPayload {
   previousClose?: unknown
   currency?: unknown
   series?: unknown
+  asOf?: unknown
 }
 
 /** The app's own quote contract, used by `VITE_QUOTE_API_URL` backends. */
@@ -103,7 +117,7 @@ export function parseCustom(payload: unknown, symbol: string): Quote | null {
   if (price === null || series.length === 0) return null
   const previousClose = typeof data.previousClose === 'number' ? data.previousClose : series[0]
   const currency = typeof data.currency === 'string' ? data.currency : null
-  return buildQuote(symbol, price, previousClose, currency, series)
+  return buildQuote(symbol, price, previousClose, currency, series, isoDate(data.asOf))
 }
 
 /**

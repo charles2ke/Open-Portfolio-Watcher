@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { recordTransactions } from './ledger'
-import { closeOn, measurePerformance, xirr } from './performance'
+import { closeOn, measurePerformance, valuationDate, xirr } from './performance'
 import { computeNetWorth, convert, DEFAULT_NET_WORTH } from './netWorth'
-import { defaultPortfolio } from './store'
 import { AS_OF, getCompany } from './universe'
 import type { NetWorthSettings } from './netWorth'
 import type { Portfolio, Transaction } from './types'
@@ -42,6 +41,35 @@ describe('xirr', () => {
       { date: '2026-01-01', amount: 211 },
       { date: '2027-01-01', amount: 319 },
     ])).toBeNull()
+  })
+})
+
+describe('valuationDate', () => {
+  const sample = account({ positions: [{ ticker: 'ARCL', quantity: 1 }, { ticker: 'ACME', quantity: 0 }] })
+
+  it('measures a sample-only account up to the last sample close', () => {
+    expect(valuationDate(sample, '2027-01-01')).toBe(AS_OF)
+    expect(valuationDate({ ...sample, transactions: [tx({ date: '2027-01-01', type: 'deposit' })] }, '2027-01-01')).toBe(AS_OF)
+  })
+
+  it.each<[string, Portfolio]>([
+    ['nothing is held', account()],
+    ['a real security is held', account({ positions: [{ ticker: 'ACME', quantity: 1 }] })],
+    ['a price was entered by hand', { ...sample, prices: { ARCL: { price: 1, currency: 'USD', asOf: '2027-01-01', source: 'You' } } }],
+    ['there is later activity', { ...sample, transactions: [tx({ ticker: 'ARCL', date: '2027-01-01' })] }],
+  ])('keeps today when %s', (_name, portfolio) => {
+    expect(valuationDate(portfolio, '2027-01-01')).toBe('2027-01-01')
+  })
+
+  it('names a price with no observation date', () => {
+    const portfolio = {
+      ...recordTransactions(account(), [tx({})]),
+      prices: { ACME: { price: 110, currency: 'USD', asOf: '', source: 'Live quote' } },
+    }
+    const result = measure(portfolio)
+    expect(result.moneyWeighted).toBeNull()
+    expect(result.reasons.join(' ')).toContain('ACME undated (as of unknown)')
+    expect(computeNetWorth([portfolio], DEFAULT_NET_WORTH).lines[0].source).toBe('Live quote, date unknown')
   })
 })
 
@@ -219,7 +247,7 @@ describe('measurePerformance', () => {
     ['no rate', { ...recordTransactions(account(), [tx({ currency: 'EUR' })]), prices: priced(1) }, 'no exchange rate'],
     ['unknown opening', { ...recordTransactions(account({ positions: [{ ticker: 'ACME', quantity: 1 }] }), [tx({})]), prices: priced(1) }, 'starting value is not known'],
     ['edited position', { ...recordTransactions(account(), [tx({})]), positions: [{ ticker: 'ACME', quantity: 3 }], prices: priced(1) }, 'do not match'],
-    ['foreign rate missing', defaultPortfolio(), 'no current price'],
+    ['foreign rate missing', account({ positions: [{ ticker: 'VLGR', quantity: 1 }] }), 'no current price'],
   ])('explains missing results: %s', (_name, portfolio, reason) => {
     const result = measure(portfolio)
     expect(result.gain).toBeNull()

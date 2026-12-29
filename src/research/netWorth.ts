@@ -97,7 +97,7 @@ export function computeNetWorth(portfolios: Portfolio[], settings: NetWorthSetti
           kind: 'holding',
           currency: price?.currency ?? baseCurrency(portfolio),
           value: price === null ? null : roundTo(price.price * quantity),
-          source: price === null ? 'Not available' : `${price.source}, ${price.asOf}`,
+          source: price === null ? 'Not available' : `${price.source}, ${price.asOf || 'date unknown'}`,
         })
       }),
       line({

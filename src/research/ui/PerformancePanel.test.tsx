@@ -35,4 +35,19 @@ describe('PerformancePanel', () => {
     expect(within(screen.getByText('Modified Dietz return').parentElement!).getByText('10.00%'))
       .toBeInTheDocument()
   })
+
+  it('labels the period of a sample-only account that ends at the last sample close', () => {
+    const portfolio: Portfolio = {
+      id: 'sample',
+      name: 'Sample',
+      cash: 0,
+      benchmark: 'balanced-60-40',
+      positions: [{ ticker: 'ARCL', quantity: 1 }],
+      transactions: [],
+    }
+    render(<PerformancePanel portfolio={portfolio} settings={DEFAULT_NET_WORTH} today="2027-01-01" />)
+
+    expect(screen.getByText(/to 2026-09-18 \(last sample close\)/)).toBeInTheDocument()
+    expect(screen.getByText('Time-weighted return').parentElement).not.toHaveTextContent('Not available')
+  })
 })

@@ -39,6 +39,8 @@ export interface Quote {
   changePercent: number
   currency: string
   series: number[]
+  /** `YYYY-MM-DD` the provider observed the price; absent when it does not say. */
+  asOf?: string
   /** True when the provider did not state a currency and `currency` is only a default. */
   currencyAssumed?: boolean
   /** Set when the configured provider failed and this is not a current price. */

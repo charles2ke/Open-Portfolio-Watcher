@@ -21,7 +21,7 @@ import {
 } from '../builder'
 import { dividendPortfolio } from '../dividends'
 import { exposureMap } from '../macro'
-import { formatCurrency, formatNumber, formatPercent, NOT_AVAILABLE } from '../format'
+import { formatCurrency, formatNumber, formatPercent, localDate, NOT_AVAILABLE } from '../format'
 import { baseCurrency, recordTransactions, TRANSACTION_LABELS } from '../ledger'
 import { getCompany } from '../universe'
 import { DataTable, Disclaimer, MetricGrid, Panel } from './primitives'
@@ -133,7 +133,7 @@ export function PortfolioView({
     const price = company.prices[company.prices.length - 1].close
     const transaction: Transaction = {
       id: `txn-${Date.now()}`,
-      date: new Date().toISOString().slice(0, 10),
+      date: localDate(),
       ticker: symbol,
       type: 'buy',
       quantity,

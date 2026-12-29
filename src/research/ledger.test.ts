@@ -518,6 +518,15 @@ describe('recordTransactions', () => {
       tx({ date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
     ])
     expect(laterSplit.prices?.ACME.price).toBe(100)
+
+    const undated = account({
+      positions: [{ ticker: 'ACME', quantity: 10 }],
+      prices: { ACME: { price: 100, currency: 'USD', asOf: '', source: 'Live quote' } },
+    })
+    const unknown = recordTransactions(undated, [
+      tx({ date: '2024-01-01', type: 'split', quantity: 0, price: 0, ratio: 2 }),
+    ])
+    expect(unknown.prices).toBeUndefined()
   })
 
   it('migrates manual prices for ticker changes and mergers', () => {

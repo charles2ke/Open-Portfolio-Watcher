@@ -166,9 +166,11 @@ export function replayLedger(
     openings?: Position[]
     openingDisposals?: { ticker: string; date: string; quantity: number }[]
     actionAffectedTickers?: Set<string>
+    /** Filled with the quantity sold beyond the holdings, per security. */
+    shortfalls?: Map<string, number>
   },
 ): LedgerResult {
-  const { method, base, openings = [], openingDisposals, actionAffectedTickers } = options
+  const { method, base, openings = [], openingDisposals, actionAffectedTickers, shortfalls } = options
   let lots: Lot[] = []
   const realised: RealisedGain[] = []
   const dividends: DividendReceipt[] = []
@@ -297,6 +299,7 @@ export function replayLedger(
       }
     }
     if (remaining > EPSILON) {
+      shortfalls?.set(ticker, (shortfalls.get(ticker) ?? 0) + remaining)
       dispose(null, remaining, null, true)
       issues.push(
         `${ticker} sale on ${date}: ${roundTo(remaining, 6)} more shares were sold than the history shows as bought, so their cost basis is not available.`,
@@ -459,7 +462,7 @@ export function openingBalances(portfolio: Portfolio): Position[] {
 }
 
 /** Adds every ticker a corporate action connects to the given ones. */
-function withLinkedTickers(tickers: Set<string>, transactions: Transaction[]): Set<string> {
+export function withLinkedTickers(tickers: Set<string>, transactions: Transaction[]): Set<string> {
   const all = new Set(tickers)
   let size: number
   do {
@@ -481,7 +484,9 @@ function reconcileManualPrices(
     if (!isCorporateAction(action.type)) continue
     const oldPrice = next[action.ticker]
     if (action.type === 'split') {
-      if (oldPrice !== undefined && oldPrice.asOf < action.date && action.ratio !== undefined && positive(action.ratio)) {
+      // A quote with no observation date may already reflect the split, so it cannot be adjusted.
+      if (oldPrice?.asOf === '') delete next[action.ticker]
+      else if (oldPrice !== undefined && oldPrice.asOf < action.date && action.ratio !== undefined && positive(action.ratio)) {
         next[action.ticker] = { ...oldPrice, price: oldPrice.price / action.ratio }
       }
     } else if (action.type === 'ticker-change') {
@@ -542,17 +547,19 @@ function reconcileManualPrices(
 }
 
 /**
- * Adds transactions and recalculates positions by replaying the whole history,
- * so an import that predates a recorded split is still adjusted by it. A
- * position that was edited or removed by hand is taken as it stands, together
- * with any security a corporate action links it to, and only the new
- * transactions are applied to them.
+ * What newly added transactions are replayed against. A position that was edited
+ * or removed by hand is taken as it stands, together with any security a
+ * corporate action links it to, so its recorded transactions are left out.
  */
-export function recordTransactions(portfolio: Portfolio, added: Transaction[]): Portfolio {
+export function replayBasis(portfolio: Portfolio): {
+  openings: Position[]
+  history: Transaction[]
+  from: Position[]
+} {
   const openings = openingBalances(portfolio)
-  const replayed = (transactions: Transaction[], from: Position[]) =>
-    lotPositions(replayLedger(transactions, { method: 'fifo', base: '', openings: from }).lots)
-  const before = replayed(portfolio.transactions, openings)
+  const before = lotPositions(
+    replayLedger(portfolio.transactions, { method: 'fifo', base: '', openings }).lots,
+  )
   const edited = withLinkedTickers(
     new Set(
       [...before, ...portfolio.positions]
@@ -563,15 +570,25 @@ export function recordTransactions(portfolio: Portfolio, added: Transaction[]): 
     ),
     portfolio.transactions,
   )
-  const positions = replayed(
-    [
-      ...portfolio.transactions.filter((transaction) => !edited.has(transaction.ticker)),
-      ...added,
-    ],
-    [
+  return {
+    openings,
+    history: portfolio.transactions.filter((transaction) => !edited.has(transaction.ticker)),
+    from: [
       ...openings.filter((position) => !edited.has(position.ticker)),
       ...portfolio.positions.filter((position) => edited.has(position.ticker)),
     ],
+  }
+}
+
+/**
+ * Adds transactions and recalculates positions by replaying the whole history,
+ * so an import that predates a recorded split is still adjusted by it. Holdings
+ * edited by hand only have the new transactions applied to them.
+ */
+export function recordTransactions(portfolio: Portfolio, added: Transaction[]): Portfolio {
+  const { openings, history, from } = replayBasis(portfolio)
+  const positions = lotPositions(
+    replayLedger([...history, ...added], { method: 'fifo', base: '', openings: from }).lots,
   )
   const next = { ...portfolio, openings, positions, transactions: [...portfolio.transactions, ...added] }
   return portfolio.prices === undefined

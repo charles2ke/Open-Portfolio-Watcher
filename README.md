@@ -86,6 +86,10 @@ mapping is remembered for each account.
 Reversed or cancelled trades (rows with an unexpected negative amount) are reported as errors rather than
 imported as new trades, so correct those by hand.
 
+A mapped total amount on a buy or sale must match quantity × price, with or without the fee, or the row
+is reported as an error. Rows that would sell more shares than were held are also rejected, together
+with that security's other trades in the file; add the earlier purchases or the opening position first.
+
 | Layout | Expected columns |
 | --- | --- |
 | Generic CSV | Date, Type, Ticker, Quantity, Price, Amount, Fee, Currency, FX rate, Ratio, New ticker (common synonyms are recognised) |
@@ -108,7 +112,9 @@ from each product. Map the columns by hand if yours differs.
 - **Returns** — cover investments, not the cash balance. The time-weighted return needs a daily price
   history, which only the sample securities have. For real securities the app shows the money-weighted
   (IRR) and Modified Dietz returns when all active holdings have prices dated on the valuation date;
-  stale or future-dated endpoint prices make performance returns unavailable.
+  stale, undated or future-dated endpoint prices make performance returns unavailable. A fetched quote
+  keeps the provider's observation date. Accounts holding only sample securities, with no later
+  activity, are measured up to the last sample close.
   Sample prices do not reflect recorded corporate actions, so affected holdings require an
   action-consistent manual endpoint price before gain and returns are available.
 - **Trade previews** — weights and risk estimates require positive net portfolio value; previews are
@@ -256,7 +262,7 @@ Vulnerability reports are welcome — see [SECURITY.md](SECURITY.md).
 | Finnhub | `VITE_MARKET_PROVIDER=finnhub`, `VITE_MARKET_API_KEY` | Live price and previous close from `/quote`; the sparkline uses the day's open, low, high and current price. |
 | Alpha Vantage | `VITE_MARKET_PROVIDER=alphavantage`, `VITE_MARKET_API_KEY` | Live price and previous close from `GLOBAL_QUOTE`; the sparkline uses the day's open, low, high and current price. |
 | Alpha Vantage fundamentals | `VITE_FUNDAMENTALS_PROVIDER=alphavantage`, `VITE_FUNDAMENTALS_API_KEY` | Company overview and annual statements for a real ticker: four requests per lookup, cached for 24 hours. |
-| Self-hosted quote API | `VITE_QUOTE_API_URL` | The app's own contract: `{ price, previousClose?, currency?, series[] }`. |
+| Self-hosted quote API | `VITE_QUOTE_API_URL` | The app's own contract: `{ price, previousClose?, currency?, series[], asOf? }` (`asOf` is `YYYY-MM-DD`). |
 | Alert relay (email / SMS / WhatsApp) | `VITE_ALERT_WEBHOOK_URL` | Every newly triggered threshold is POSTed once, then again only after it re-arms and the cooldown has passed; the alerts panel shows `Sent`, `Failed` or `In-app only`. |
 
 Any failing or missing integration degrades gracefully. When a configured quote provider fails, the card

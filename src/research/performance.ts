@@ -10,7 +10,7 @@ import {
   unreconciledTickers,
 } from './ledger'
 import { convert, holdingPrice } from './netWorth'
-import { getCompany } from './universe'
+import { AS_OF, getCompany } from './universe'
 import type { NetWorthSettings } from './netWorth'
 import type { Portfolio, Position } from './types'
 
@@ -119,6 +119,21 @@ function timeWeightedReturn(
   return growth - 1
 }
 
+/**
+ * Sample prices stop at `AS_OF`, so an account held only in sample securities,
+ * with no later activity, is measured up to that close. Others use `today`.
+ */
+export function valuationDate(portfolio: Portfolio, today: string): string {
+  const held = portfolio.positions.filter(({ quantity }) => quantity !== 0)
+  const sampleOnly = held.length > 0 && held.every(
+    ({ ticker }) => getCompany(ticker) !== undefined && portfolio.prices?.[ticker] === undefined,
+  )
+  const laterActivity = portfolio.transactions.some(
+    ({ date, type }) => date > AS_OF && type !== 'deposit' && type !== 'withdrawal',
+  )
+  return sampleOnly && !laterActivity && today > AS_OF ? AS_OF : today
+}
+
 export function measurePerformance(portfolio: Portfolio, settings: NetWorthSettings, end: string): Performance {
   const base = baseCurrency(portfolio)
   const reasons: string[] = []
@@ -145,7 +160,8 @@ export function measurePerformance(portfolio: Portfolio, settings: NetWorthSetti
     if (quantity === 0) return []
     const price = holdingPrice(portfolio, ticker)
     if (price === null || price.asOf === end) return []
-    return [{ ticker, asOf: price.asOf, timing: price.asOf < end ? 'stale' as const : 'future-dated' as const }]
+    const timing = price.asOf === '' ? 'undated' as const : price.asOf < end ? 'stale' as const : 'future-dated' as const
+    return [{ ticker, asOf: price.asOf || 'unknown', timing }]
   })
   if (endpointPriceIssues.length > 0) {
     reasons.push(

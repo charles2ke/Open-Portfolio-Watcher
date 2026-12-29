@@ -403,3 +403,66 @@ describe('presets', () => {
     expect(mappingFits(withOptional, ['Date', 'Symbol'])).toBe(false)
   })
 })
+
+describe('import reconciliation', () => {
+  const header = 'Date,Type,Ticker,Quantity,Price,Fee,Amount\n'
+
+  it.each([
+    'buy,10,100,5,-1005',
+    'buy,10,100,5,1000',
+    'sell,10,100,5,995',
+    'sell,10,100,5,1000',
+    'sell,1,1,2,-1',
+    'buy,0.333,150.12,0,50',
+  ])('accepts a total that agrees with the trade: %s', (row) => {
+    const [type, ...values] = row.split(',')
+    const result = preview(`${header}2024-01-02,${type},ACME,${values.join(',')}`, 'generic', account({
+      positions: [{ ticker: 'ACME', quantity: 20 }],
+    }))
+    expect(result.errors).toBe(0)
+  })
+
+  it.each(['buy,10,100,5,-3000', 'sell,10,100,5,1005', 'sell,10,100,5,3000'])(
+    'reports an inconsistent total: %s',
+    (row) => {
+      const [type, ...values] = row.split(',')
+      const result = preview(`${header}2024-01-02,${type},ACME,${values.join(',')}`)
+      expect(result.added).toEqual([])
+      expect(result.rows[0].message).toContain('does not match the quantity, price and fee')
+    },
+  )
+
+  it('rejects every trade of a security that would be oversold, including linked ones', () => {
+    const result = preview([
+      'Date,Type,Ticker,Quantity,Price,Ratio,New ticker',
+      '2024-01-02,sell,ACME,10,100,,',
+      '2024-02-02,buy,ACME,10,100,,',
+      '2024-03-02,ticker change,ACME,,,,ACMX',
+      '2024-04-02,buy,ACMX,1,100,,',
+      '2024-04-02,buy,OTHR,1,100,,',
+      '2024-04-03,dividend,ACME,1,5,,',
+    ].join('\n'))
+    expect(result.added.map(({ type, ticker }) => `${type} ${ticker}`)).toEqual(['buy OTHR', 'dividend ACME'])
+    expect(result.errors).toBe(4)
+    expect(result.rows[0].message).toContain('more shares sold than were held')
+  })
+
+  it('accepts sales covered by opening shares, and purchases that reduce an existing shortfall', () => {
+    const held = account({ positions: [{ ticker: 'ACME', quantity: 10 }] })
+    expect(preview('Date,Type,Ticker,Quantity,Price\n2024-01-02,sell,ACME,10,100', 'generic', held).errors).toBe(0)
+    const short = account({ transactions: [{ id: 's', date: '2024-02-01', ticker: 'ACME', type: 'sell', quantity: 10, price: 100 }] })
+    expect(preview('Date,Type,Ticker,Quantity,Price\n2024-01-02,buy,ACME,4,100', 'generic', short).errors).toBe(0)
+  })
+
+  it('checks sales of a hand-edited holding against its current position', () => {
+    const removed = account({
+      transactions: [
+        { id: 'b', date: '2023-01-02', ticker: 'OLD', type: 'buy', quantity: 10, price: 100 },
+        { id: 't', date: '2023-02-01', ticker: 'OLD', type: 'ticker-change', quantity: 0, price: 0, newTicker: 'NEW' },
+      ],
+    })
+    const sale = 'Date,Type,Ticker,Quantity,Price\n2024-01-02,sell,NEW,8,100'
+    expect(preview(sale, 'generic', removed).errors).toBe(1)
+    expect(preview(sale, 'generic', { ...removed, positions: [{ ticker: 'NEW', quantity: 10 }] }).errors).toBe(0)
+  })
+})
