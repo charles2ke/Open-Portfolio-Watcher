@@ -129,8 +129,8 @@ describe('AlertsPanel', () => {
           },
         ]}
         deliveries={{
-          'MSFT:rise:5': {
-            key: 'MSFT:rise:5',
+          [JSON.stringify(['MSFT', 'rise', 5, ['email'], ['ada@example.com']])]: {
+            key: JSON.stringify(['MSFT', 'rise', 5, ['email'], ['ada@example.com']]),
             status: 'sent',
             detail: 'Delivered to ada@example.com.',
           },
@@ -167,6 +167,22 @@ describe('TickerCard', () => {
 
   it('renders no alert inside the thresholds', () => {
     render(<TickerCard watch={watch} quote={quote(1)} onRemove={vi.fn()} />)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('shows demo data without a live alert', () => {
+    render(<TickerCard watch={watch} quote={{ ...quote(8), available: false }} onRemove={vi.fn()} />)
+    expect(screen.getByText('Unavailable — showing demo data only.')).toBeInTheDocument()
+    expect(screen.getByText(/123\.46/)).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'MSFT price movement' })).toBeInTheDocument()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('marks a retained quote stale and does not alert', () => {
+    render(<TickerCard watch={watch} quote={{ ...quote(8), available: false, stale: true }} onRemove={vi.fn()} />)
+    expect(screen.getByText('Quote unavailable — showing the last real quote (stale).')).toBeInTheDocument()
+    expect(screen.getByText(/123\.46/)).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'MSFT price movement' })).toBeInTheDocument()
     expect(screen.queryByRole('status')).toBeNull()
   })
 

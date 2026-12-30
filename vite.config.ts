@@ -34,7 +34,6 @@ function contentSecurityPolicy(env: NodeJS.ProcessEnv): string {
     "font-src 'self'",
     `connect-src ${[...connect].join(' ')}`,
     "form-action 'self'",
-    "frame-ancestors 'none'",
     "base-uri 'none'",
     "object-src 'none'",
     'upgrade-insecure-requests',

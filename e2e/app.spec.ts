@@ -18,6 +18,14 @@ async function openPriceAlerts(page: Page) {
 }
 
 test.describe('Portfolio Watcher', () => {
+  test('ships a restrictive content security policy', async ({ page }) => {
+    await page.goto('/')
+    const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')
+    expect(policy).toContain("default-src 'self'")
+    expect(policy).toContain("object-src 'none'")
+    expect(policy).not.toContain('frame-ancestors')
+  })
+
   test('shows the login options', async ({ page }) => {
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
@@ -57,7 +65,7 @@ test.describe('Portfolio Watcher', () => {
     await expect(page.getByTestId('current-user')).toContainText('Microsoft Demo User')
   })
 
-  test('adds a ticker, shows its movement and alerts', async ({ page }) => {
+  test('adds a ticker and keeps demo quotes from triggering alerts', async ({ page }) => {
     await signInAsGuest(page)
     await openPriceAlerts(page)
     await expect(page.getByTestId('watchlist-empty')).toBeVisible()
@@ -70,8 +78,9 @@ test.describe('Portfolio Watcher', () => {
 
     const card = page.getByTestId('ticker-MSFT')
     await expect(card).toBeVisible()
+    await expect(card).toContainText('Unavailable — showing demo data only.')
     await expect(card.getByRole('img', { name: 'MSFT price movement' })).toBeVisible()
-    await expect(card.getByRole('status')).toBeVisible()
+    await expect(card.getByRole('status')).toHaveCount(0)
     await page.screenshot({ path: 'test-results/screenshots/watchlist.png', fullPage: true })
 
     await card.getByRole('button', { name: /Remove MSFT/ }).click()

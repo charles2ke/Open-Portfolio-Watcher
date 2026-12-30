@@ -57,6 +57,7 @@ describe('fetchQuote', () => {
   it('returns synthetic data when no API is configured', async () => {
     const quote = await fetchQuote('MSFT')
     expect(quote).toEqual(syntheticQuote('MSFT'))
+    expect(quote.available).toBe(false)
   })
 
   it('uses the configured API response', async () => {
@@ -67,7 +68,9 @@ describe('fetchQuote', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     const quote = await fetchQuote('msft')
-    expect(fetchMock).toHaveBeenCalledWith('https://api.example/quote/MSFT')
+    expect(fetchMock).toHaveBeenCalledWith('https://api.example/quote/MSFT', {
+      signal: expect.any(AbortSignal),
+    })
     expect(quote).toEqual({
       symbol: 'MSFT',
       price: 110,
@@ -75,6 +78,7 @@ describe('fetchQuote', () => {
       changePercent: 10,
       currency: 'EUR',
       series: [100, 110],
+      available: true,
     })
   })
 

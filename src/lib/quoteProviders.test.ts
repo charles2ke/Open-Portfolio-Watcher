@@ -16,6 +16,7 @@ describe('parseFinnhub', () => {
       changePercent: 10,
       currency: 'USD',
       series: [100, 101, 99, 112, 110],
+      available: true,
     })
   })
 
@@ -54,6 +55,7 @@ describe('parseAlphaVantage', () => {
       changePercent: 10,
       currency: 'USD',
       series: [100, 101, 99, 112, 110],
+      available: true,
     })
   })
 
@@ -104,6 +106,7 @@ describe('parseCustom', () => {
       changePercent: 10,
       currency: 'EUR',
       series: [100, 110],
+      available: true,
     })
   })
 

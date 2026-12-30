@@ -11,6 +11,7 @@ interface Props {
 const STATUS_LABELS = {
   sent: 'Sent',
   failed: 'Failed',
+  unconfirmed: 'Unconfirmed',
   skipped: 'In-app only',
 } as const
 

@@ -11,6 +11,7 @@ interface Props {
 export function TickerCard({ watch, quote, onRemove }: Props) {
   const alert = quote ? evaluateWatch(watch, quote) : null
   const positive = (quote?.changePercent ?? 0) >= 0
+  const unavailable = quote?.available === false
 
   return (
     <article className="card ticker" data-testid={`ticker-${watch.symbol}`}>
@@ -33,6 +34,13 @@ export function TickerCard({ watch, quote, onRemove }: Props) {
 
       {quote ? (
         <>
+          {unavailable && (
+            <p className="ticker__loading">
+              {quote.stale
+                ? 'Quote unavailable — showing the last real quote (stale).'
+                : 'Unavailable — showing demo data only.'}
+            </p>
+          )}
           <div className="ticker__price">
             <span className="ticker__value">
               {quote.price.toFixed(2)} <small>{quote.currency}</small>

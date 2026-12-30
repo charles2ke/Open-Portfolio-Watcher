@@ -41,6 +41,7 @@ function buildQuote(
     changePercent: roundTo(percentChange(previousClose, price)),
     currency,
     series,
+    available: true,
   }
 }
 

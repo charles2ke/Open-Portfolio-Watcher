@@ -40,10 +40,15 @@ The app is a browser-only client with no backend of its own:
 - **HTTPS only.** The configured quote API and alert webhook are ignored unless they are HTTPS (or
   a same-origin path), so watchlist data never travels in the clear.
 - **Defence in depth in the browser.** The built page ships a Content-Security-Policy meta tag
-  (`default-src 'self'`, no inline scripts, a `connect-src` allow-list, `frame-ancestors 'none'`)
-  and a `strict-origin-when-cross-origin` referrer policy.
+  (`default-src 'self'`, no inline scripts and a `connect-src` allow-list) and a
+  `strict-origin-when-cross-origin` referrer policy. GitHub Pages cannot set HTTP security headers;
+  browsers ignore `frame-ancestors` in meta policies, so the current deployment does not prevent
+  framing. Use a host or CDN with response-header support if clickjacking protection is required.
 
 ## Automated checks
 
-Every push and pull request runs CodeQL analysis and `npm audit --audit-level=high`; a weekly
-scheduled job opens a pull request with dependency fixes.
+Pushes to `main` and pull requests targeting `main` run CodeQL analysis and
+`npm audit --audit-level=low`; weekly Dependabot updates are configured for npm packages and GitHub
+Actions. A scheduled security workflow also opens a pull request with applicable npm audit fixes.
+Enable GitHub secret scanning and push protection in repository security settings; their status is
+managed outside this repository.

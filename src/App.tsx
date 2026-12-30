@@ -17,6 +17,7 @@ import { navigate } from './lib/navigation'
 import type { WatchDraft } from './lib/watchlist'
 import type { AlertDelivery } from './lib/notifications'
 import type { Provider, Quote, Theme, User, Watch } from './lib/types'
+import { mergeFetchedQuotes } from './lib/quoteMerge'
 
 const REFRESH_MS = 15000
 
@@ -31,6 +32,7 @@ export default function App() {
   const [setupComplete, setSetupComplete] = useState(watches.length > 0)
   const [deliveries, setDeliveries] = useState<Record<string, AlertDelivery>>({})
   const sentKeys = useRef<Set<string>>(new Set())
+  const deliveryGeneration = useRef(0)
 
   useEffect(() => {
     applyTheme(theme)
@@ -47,9 +49,7 @@ export default function App() {
     void Promise.all(watches.map((watch) => fetchQuote(watch.symbol, tick))).then((results) => {
       if (cancelled) return
       setQuotes((current) => {
-        const next = { ...current }
-        for (const quote of results) next[quote.symbol] = quote
-        return next
+        return mergeFetchedQuotes(current, results)
       })
     })
     return () => {
@@ -68,6 +68,7 @@ export default function App() {
   }, [])
 
   const handleSignOut = useCallback(() => {
+    deliveryGeneration.current += 1
     signOut()
     setUser(null)
     setWatches([])
@@ -86,34 +87,47 @@ export default function App() {
   }, [])
 
   const handleRemove = useCallback((id: string) => {
+    const removed = watches.filter((watch) => watch.id === id)
+    setQuotes((current) => {
+      const next = { ...current }
+      for (const watch of removed) delete next[watch.symbol]
+      return next
+    })
     setWatches((current) => removeWatch(current, id))
-  }, [])
+  }, [watches])
 
   const alerts = useMemo(() => evaluateWatches(watches, quotes), [watches, quotes])
 
   useEffect(() => {
     if (!user) return
-    let cancelled = false
     const sent = sentKeys.current
-    const previouslySent = new Set(sent)
-    for (const alert of alerts) sent.add(alertKey(alert))
+    const generation = deliveryGeneration.current
+    const pending = alerts.filter((alert) => {
+      const key = alertKey(alert)
+      if (sent.has(key)) return false
+      sent.add(key)
+      return true
+    })
+    if (pending.length === 0) return
     void deliverAlerts(
-      alerts,
-      previouslySent,
+      pending,
+      new Set(),
       import.meta.env as Record<string, string | undefined>,
     ).then(
       (results) => {
-        if (cancelled || results.length === 0) return
+        if (generation !== deliveryGeneration.current || results.length === 0) return
+        for (const result of results) {
+          if (result.status === 'skipped') sent.delete(result.key)
+        }
         setDeliveries((current) => {
           const next = { ...current }
-          for (const result of results) next[result.key] = result
+          for (const result of results) {
+            next[result.key] = result
+          }
           return next
         })
       },
     )
-    return () => {
-      cancelled = true
-    }
   }, [user, alerts])
 
   if (!user) return <LoginScreen onSignIn={handleSignIn} />
