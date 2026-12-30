@@ -7,9 +7,8 @@ export function mergeFetchedQuotes(
   const next = { ...current }
   for (const quote of results) {
     const previous = current[quote.symbol]
-    if (quote.available === false && previous?.available !== false) {
-      if (previous) next[quote.symbol] = previous
-      else next[quote.symbol] = quote
+    if (quote.available === false && previous && (previous.available !== false || previous.stale)) {
+      next[quote.symbol] = { ...previous, available: false, stale: true }
     } else {
       next[quote.symbol] = quote
     }

@@ -8,7 +8,7 @@ import { TickerCard } from './components/TickerCard'
 import { WatchForm } from './components/WatchForm'
 import { completeSignIn, loadUser, signIn, signOut } from './lib/auth'
 import { evaluateWatches } from './lib/alerts'
-import { deliverAlerts } from './lib/notifications'
+import { alertKey, deliverAlerts } from './lib/notifications'
 import { fetchQuote } from './lib/market'
 import { applyTheme, initialTheme, nextTheme } from './lib/theme'
 import { createWatch, loadWatches, removeWatch, saveWatches } from './lib/watchlist'
@@ -32,6 +32,7 @@ export default function App() {
   const [setupComplete, setSetupComplete] = useState(watches.length > 0)
   const [deliveries, setDeliveries] = useState<Record<string, AlertDelivery>>({})
   const sentKeys = useRef<Set<string>>(new Set())
+  const deliveryGeneration = useRef(0)
 
   useEffect(() => {
     applyTheme(theme)
@@ -67,6 +68,7 @@ export default function App() {
   }, [])
 
   const handleSignOut = useCallback(() => {
+    deliveryGeneration.current += 1
     signOut()
     setUser(null)
     setWatches([])
@@ -92,31 +94,34 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return
-    let cancelled = false
     const sent = sentKeys.current
-    const previouslySent = new Set(sent)
+    const generation = deliveryGeneration.current
+    const pending = alerts.filter((alert) => {
+      const key = alertKey(alert)
+      if (sent.has(key)) return false
+      sent.add(key)
+      return true
+    })
+    if (pending.length === 0) return
     void deliverAlerts(
-      alerts,
-      previouslySent,
+      pending,
+      new Set(),
       import.meta.env as Record<string, string | undefined>,
     ).then(
       (results) => {
-        if (cancelled || results.length === 0) return
+        if (generation !== deliveryGeneration.current || results.length === 0) return
+        for (const result of results) {
+          if (result.status === 'skipped') sent.delete(result.key)
+        }
         setDeliveries((current) => {
           const next = { ...current }
           for (const result of results) {
             next[result.key] = result
-            if (result.status === 'sent' || result.status === 'failed' || result.status === 'unconfirmed') {
-              sent.add(result.key)
-            }
           }
           return next
         })
       },
     )
-    return () => {
-      cancelled = true
-    }
   }, [user, alerts])
 
   if (!user) return <LoginScreen onSignIn={handleSignIn} />

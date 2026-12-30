@@ -187,11 +187,190 @@ describe('App', () => {
       series: [100, 110],
     }
     const fallback = { ...real, available: false as const }
-    expect(mergeFetchedQuotes({ MSFT: real }, [fallback])).toEqual({ MSFT: real })
+    const stale = { ...real, available: false as const, stale: true as const }
+    expect(mergeFetchedQuotes({ MSFT: real }, [fallback])).toEqual({ MSFT: stale })
+    expect(mergeFetchedQuotes({ MSFT: stale }, [fallback])).toEqual({ MSFT: stale })
     expect(mergeFetchedQuotes({}, [fallback])).toEqual({ MSFT: fallback })
     expect(mergeFetchedQuotes({ MSFT: fallback }, [fallback])).toEqual({ MSFT: fallback })
     const live = { ...real, available: true as const }
     expect(mergeFetchedQuotes({ MSFT: real }, [live])).toEqual({ MSFT: live })
+    expect(mergeFetchedQuotes({ MSFT: stale }, [live])).toEqual({ MSFT: live })
+  })
+
+  it('does not duplicate an alert while watchlist edits rerun delivery', async () => {
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    let resolveRelay: ((value: { ok: boolean }) => void) | undefined
+    const relayPending = new Promise<{ ok: boolean }>((resolve) => {
+      resolveRelay = resolve
+    })
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      return relayPending
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [watch])
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('relay.example')).length).toBe(1)
+    })
+
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'AAPL')
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('relay.example'))).toHaveLength(2)
+    })
+    await act(async () => {
+      resolveRelay?.({ ok: true })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('Sent'))
+    const msftPosts = fetchMock.mock.calls.filter(([, init]) => {
+      return init?.method === 'POST' && JSON.parse(String(init.body)).symbol === 'MSFT'
+    })
+    expect(msftPosts).toHaveLength(1)
+  })
+
+  it('reserves duplicate alert keys only once in the same batch', async () => {
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      return { ok: true }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [watch, { ...watch, id: 'w2' }])
+    render(<App />)
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    })
+  })
+
+  it('does not retry an unconfirmed alert after watchlist reruns', async () => {
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      throw new DOMException('Aborted', 'AbortError')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [{ ...watch, dipPercent: 5 }])
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('Unconfirmed'))
+
+    await userEvent.click(screen.getByRole('button', { name: /Remove MSFT/ }))
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'MSFT')
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/MSFT'))).toHaveLength(2)
+      expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('Unconfirmed')
+    })
+    expect(screen.getByText(/threshold 5%/)).toBeInTheDocument()
+
+    const msftPosts = fetchMock.mock.calls.filter(([, init]) => {
+      return init?.method === 'POST' && JSON.parse(String(init.body)).symbol === 'MSFT'
+    })
+    expect(msftPosts).toHaveLength(1)
+    expect(JSON.parse(String(msftPosts[0][1].body))).toMatchObject({
+      symbol: 'MSFT',
+      direction: 'dip',
+      threshold: 5,
+    })
+  })
+
+  it('releases skipped alert keys for a later watchlist rerun', async () => {
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', '')
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      return { ok: true }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [watch])
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('In-app only'))
+
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'AAPL')
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+
+    await waitFor(() => expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('Sent'))
+    const msftPosts = fetchMock.mock.calls.filter(([, init]) => {
+      return init?.method === 'POST' && JSON.parse(String(init.body)).symbol === 'MSFT'
+    })
+    expect(msftPosts).toHaveLength(1)
+  })
+
+  it('ignores a pending delivery completion from a signed-out session', async () => {
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const resolveRelays: Array<(value: { ok: boolean }) => void> = []
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      return new Promise<{ ok: boolean }>((resolve) => resolveRelays.push(resolve))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [{ ...watch, dipPercent: 5 }])
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => expect(resolveRelays).toHaveLength(1))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }))
+    await userEvent.click(screen.getByRole('button', { name: /guest/i }))
+    await userEvent.click(screen.getByRole('button', { name: /Get started/ }))
+    await openPriceAlerts()
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'MSFT')
+    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+    await waitFor(() => expect(resolveRelays).toHaveLength(2))
+
+    await act(async () => {
+      resolveRelays[0]({ ok: true })
+      await Promise.resolve()
+    })
+    expect(screen.queryByTestId('alert-status-MSFT')).toBeNull()
+    await act(async () => {
+      resolveRelays[1]({ ok: false })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('Failed'))
   })
 
   it('delivers a triggered alert to the configured webhook once', async () => {

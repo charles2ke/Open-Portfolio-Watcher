@@ -33,25 +33,28 @@ export function TickerCard({ watch, quote, onRemove }: Props) {
       </div>
 
       {quote ? (
-        unavailable ? (
-          <p className="ticker__loading">Unavailable — showing demo data only.</p>
-        ) : (
-          <>
-            <div className="ticker__price">
-              <span className="ticker__value">
-                {quote.price.toFixed(2)} <small>{quote.currency}</small>
-              </span>
-              <span className={`ticker__change ${positive ? 'is-up' : 'is-down'}`}>
-                {positive ? '▲' : '▼'} {Math.abs(quote.changePercent).toFixed(2)}%
-              </span>
-            </div>
-            <Sparkline
-              series={quote.series}
-              positive={positive}
-              label={`${watch.symbol} price movement`}
-            />
-          </>
-        )
+        <>
+          {unavailable && (
+            <p className="ticker__loading">
+              {quote.stale
+                ? 'Quote unavailable — showing the last real quote (stale).'
+                : 'Unavailable — showing demo data only.'}
+            </p>
+          )}
+          <div className="ticker__price">
+            <span className="ticker__value">
+              {quote.price.toFixed(2)} <small>{quote.currency}</small>
+            </span>
+            <span className={`ticker__change ${positive ? 'is-up' : 'is-down'}`}>
+              {positive ? '▲' : '▼'} {Math.abs(quote.changePercent).toFixed(2)}%
+            </span>
+          </div>
+          <Sparkline
+            series={quote.series}
+            positive={positive}
+            label={`${watch.symbol} price movement`}
+          />
+        </>
       ) : (
         <p className="ticker__loading">Loading quote…</p>
       )}

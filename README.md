@@ -136,9 +136,11 @@ Pages workflow for production.
 2. You add ticker symbols and set an independent dip % and rise % threshold plus the alert
    channels and destinations for each one.
 3. Quotes refresh every 15 seconds from the configured provider (or a deterministic offline series
-   in demo mode) and feed the sparkline on each ticker card.
-4. When a movement crosses a threshold the alert is shown in the alerts panel and, when configured,
-   POSTed once to your relay, which is responsible for the actual email, SMS or WhatsApp delivery.
+   in demo mode) and feed the sparkline on each ticker card. Demo quotes are labelled; after a
+   failed refresh, the last real quote is marked stale until a new quote arrives.
+4. When a current real quote crosses a threshold the alert is shown in the alerts panel and, when
+   configured, POSTed once to your relay, which is responsible for the actual email, SMS or WhatsApp
+   delivery. Demo and stale quotes do not trigger alerts.
 
 ## Project structure
 
@@ -188,10 +190,10 @@ Vulnerability reports are welcome — see [SECURITY.md](SECURITY.md).
 | Finnhub | `VITE_MARKET_PROVIDER=finnhub`, `VITE_MARKET_API_KEY` | Live price and previous close from `/quote`; the sparkline uses the day's open, low, high and current price. |
 | Alpha Vantage | `VITE_MARKET_PROVIDER=alphavantage`, `VITE_MARKET_API_KEY` | Live price and previous close from `GLOBAL_QUOTE`; the sparkline uses the day's open, low, high and current price. |
 | Self-hosted quote API | `VITE_QUOTE_API_URL` | The app's own contract: `{ price, previousClose?, currency?, series[] }`. |
-| Alert relay (email / SMS / WhatsApp) | `VITE_ALERT_WEBHOOK_URL` | Every newly triggered threshold is POSTed once; the alerts panel shows `Sent`, `Failed` or `In-app only`. |
+| Alert relay (email / SMS / WhatsApp) | `VITE_ALERT_WEBHOOK_URL` | Every newly triggered threshold is POSTed once; the alerts panel shows `Sent`, `Failed`, `Unconfirmed` or `In-app only`. |
 
-Any failing or missing integration degrades gracefully: quotes fall back to the deterministic
-offline series and alerts remain visible in the app.
+When quote data is unavailable, the app displays a labelled offline series or the last real quote
+marked stale. Neither can trigger an alert; existing delivery outcomes remain visible for active alerts.
 
 ### Alert relay contract
 
@@ -249,7 +251,7 @@ locally before opening one.
 | --- | --- |
 | Dependencies, CI, tests and security scanning | Exact direct dependency pins and lockfile; weekly Dependabot updates; CI runs lint, build, 100%-coverage tests and desktop/mobile Playwright; CodeQL and `npm audit` scan the code and dependencies. |
 | Secrets and configuration | No private credentials belong in the static bundle; `VITE_` values are public. Use the external relay for protected credentials. Enable GitHub secret scanning and push protection in repository security settings. |
-| Observability and environments | Server logs, metrics, error tracking, health checks and separate server environments are N/A: this is a privacy-focused static SPA with no application backend. Quote-provider failures display demo data as unavailable, preserve the last real quote, and cannot trigger live alerts. Relay delivery failures are displayed separately as rejected, while timed-out outcomes are marked unconfirmed. |
+| Observability and environments | Server logs, metrics, error tracking, health checks and separate server environments are N/A: this is a privacy-focused static SPA with no application backend. Quote-provider failures display labelled demo data or the last real quote marked stale; neither can trigger live alerts. Relay delivery failures are displayed separately as rejected, while timed-out outcomes are marked unconfirmed. |
 | Reliability and capacity | Browser API requests have a 10-second timeout; quotes refresh every 15 seconds. Automatic alert POST retries are intentionally avoided because an ambiguous response could cause duplicate notifications. Graceful server shutdown and server load tests are N/A because the app has no server; GitHub Pages serves the built static site. |
 | Releases | Reproducible dependency installs use `npm ci` and the committed lockfile. Release steps and semantic version tags are documented in [CONTRIBUTING.md](CONTRIBUTING.md); changes are recorded in [CHANGELOG.md](CHANGELOG.md). |
 

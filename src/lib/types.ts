@@ -30,8 +30,10 @@ export interface Quote {
   changePercent: number
   currency: string
   series: number[]
-  /** Whether the price came from a configured market data source. */
+  /** Whether the quote is current and suitable for alert evaluation. */
   available?: boolean
+  /** Whether this is the last real quote retained after a failed refresh. */
+  stale?: boolean
 }
 
 export interface TriggeredAlert {

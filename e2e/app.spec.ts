@@ -79,6 +79,7 @@ test.describe('Portfolio Watcher', () => {
     const card = page.getByTestId('ticker-MSFT')
     await expect(card).toBeVisible()
     await expect(card).toContainText('Unavailable — showing demo data only.')
+    await expect(card.getByRole('img', { name: 'MSFT price movement' })).toBeVisible()
     await expect(card.getByRole('status')).toHaveCount(0)
     await page.screenshot({ path: 'test-results/screenshots/watchlist.png', fullPage: true })
 
