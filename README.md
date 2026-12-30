@@ -1,5 +1,7 @@
 # Portfolio Watcher
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-charles2ke-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/charles2ke)
+
 [![CI](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/ci.yml/badge.svg)](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/ci.yml)
 [![Security](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/security.yml/badge.svg)](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/security.yml)
 [![Deploy to GitHub Pages](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/pages.yml/badge.svg)](https://github.com/charles2ke/Open-Portfolio-Watcher/actions/workflows/pages.yml)
