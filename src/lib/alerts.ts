@@ -55,6 +55,7 @@ export function destinationsFor(watch: Watch): string[] {
 
 /** Returns the alert that a quote triggers for a watch, if any. */
 export function evaluateWatch(watch: Watch, quote: Quote): TriggeredAlert | null {
+  if (quote.available === false) return null
   const change = quote.changePercent
   const base = {
     symbol: quote.symbol,

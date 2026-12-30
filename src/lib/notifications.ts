@@ -3,7 +3,7 @@ import { describeAlert } from './alerts'
 import { isSecureEndpoint } from './endpoints'
 import { fetchWithTimeout } from './request'
 
-export type DeliveryStatus = 'sent' | 'failed' | 'skipped'
+export type DeliveryStatus = 'sent' | 'failed' | 'unconfirmed' | 'skipped'
 
 export interface AlertDelivery {
   key: string
@@ -61,16 +61,25 @@ export function buildAlertPayload(alert: TriggeredAlert, sentAt: string): AlertP
   }
 }
 
-async function post(config: NotifierConfig, payload: AlertPayload): Promise<boolean> {
+async function post(
+  config: NotifierConfig,
+  payload: AlertPayload,
+): Promise<'sent' | 'failed' | 'unconfirmed'> {
   try {
-    const response = await fetchWithTimeout(config.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    return response.ok
-  } catch {
-    return false
+    const ok = await fetchWithTimeout(
+      config.url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      (response) => response.ok,
+    )
+    return ok ? 'sent' : 'failed'
+  } catch (error) {
+    return error instanceof DOMException && error.name === 'AbortError'
+      ? 'unconfirmed'
+      : 'failed'
   }
 }
 
@@ -96,13 +105,16 @@ export async function deliverAlerts(
   }
   return Promise.all(
     pending.map(async (alert) => {
-      const ok = await post(config, buildAlertPayload(alert, now()))
+      const status = await post(config, buildAlertPayload(alert, now()))
       return {
         key: alertKey(alert),
-        status: ok ? ('sent' as const) : ('failed' as const),
-        detail: ok
-          ? `Delivered to ${alert.destinations.join(', ')}.`
-          : 'Delivery failed — the relay did not accept the alert.',
+        status,
+        detail:
+          status === 'sent'
+            ? `Delivered to ${alert.destinations.join(', ')}.`
+            : status === 'unconfirmed'
+              ? 'Delivery outcome unconfirmed — the relay did not respond before the timeout.'
+              : 'Delivery failed — the relay did not accept the alert.',
       }
     }),
   )

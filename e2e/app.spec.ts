@@ -65,7 +65,7 @@ test.describe('Portfolio Watcher', () => {
     await expect(page.getByTestId('current-user')).toContainText('Microsoft Demo User')
   })
 
-  test('adds a ticker, shows its movement and alerts', async ({ page }) => {
+  test('adds a ticker and keeps demo quotes from triggering alerts', async ({ page }) => {
     await signInAsGuest(page)
     await openPriceAlerts(page)
     await expect(page.getByTestId('watchlist-empty')).toBeVisible()
@@ -78,8 +78,8 @@ test.describe('Portfolio Watcher', () => {
 
     const card = page.getByTestId('ticker-MSFT')
     await expect(card).toBeVisible()
-    await expect(card.getByRole('img', { name: 'MSFT price movement' })).toBeVisible()
-    await expect(card.getByRole('status')).toBeVisible()
+    await expect(card).toContainText('Unavailable — showing demo data only.')
+    await expect(card.getByRole('status')).toHaveCount(0)
     await page.screenshot({ path: 'test-results/screenshots/watchlist.png', fullPage: true })
 
     await card.getByRole('button', { name: /Remove MSFT/ }).click()

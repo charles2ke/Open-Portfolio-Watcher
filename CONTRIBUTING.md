@@ -2,7 +2,7 @@
 
 ## Development
 
-Use Node.js 22 or later and npm. Install the exact versions recorded in the lockfile, then run the
+Use Node.js ^22.22.2, ^24.15.0, or >=26.0.0 and npm. Install the exact versions recorded in the lockfile, then run the
 same checks as CI:
 
 ```bash

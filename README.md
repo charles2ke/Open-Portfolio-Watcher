@@ -88,7 +88,7 @@ securities.
 
 ## Getting started
 
-**Prerequisites:** Node.js 22 or later and npm.
+**Prerequisites:** Node.js ^22.22.2, ^24.15.0, or >=26.0.0 and npm.
 
 ```bash
 npm ci
@@ -249,7 +249,7 @@ locally before opening one.
 | --- | --- |
 | Dependencies, CI, tests and security scanning | Exact direct dependency pins and lockfile; weekly Dependabot updates; CI runs lint, build, 100%-coverage tests and desktop/mobile Playwright; CodeQL and `npm audit` scan the code and dependencies. |
 | Secrets and configuration | No private credentials belong in the static bundle; `VITE_` values are public. Use the external relay for protected credentials. Enable GitHub secret scanning and push protection in repository security settings. |
-| Observability and environments | Server logs, metrics, error tracking, health checks and separate server environments are N/A: this is a privacy-focused static SPA with no application backend. Integration failures are surfaced in the UI and quote requests fall back to demo data. |
+| Observability and environments | Server logs, metrics, error tracking, health checks and separate server environments are N/A: this is a privacy-focused static SPA with no application backend. Quote-provider failures display demo data as unavailable, preserve the last real quote, and cannot trigger live alerts. Relay delivery failures are displayed separately as rejected, while timed-out outcomes are marked unconfirmed. |
 | Reliability and capacity | Browser API requests have a 10-second timeout; quotes refresh every 15 seconds. Automatic alert POST retries are intentionally avoided because an ambiguous response could cause duplicate notifications. Graceful server shutdown and server load tests are N/A because the app has no server; GitHub Pages serves the built static site. |
 | Releases | Reproducible dependency installs use `npm ci` and the committed lockfile. Release steps and semantic version tags are documented in [CONTRIBUTING.md](CONTRIBUTING.md); changes are recorded in [CHANGELOG.md](CHANGELOG.md). |
 

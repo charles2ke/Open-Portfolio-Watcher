@@ -56,6 +56,7 @@ export function syntheticQuote(symbol: string, seedOffset = 0): Quote {
     changePercent: roundTo(percentChange(previousClose, last)),
     currency: 'USD',
     series,
+    available: false,
   }
 }
 
@@ -70,10 +71,12 @@ export async function fetchQuote(symbol: string, seedOffset = 0): Promise<Quote>
   const source = resolveQuoteSource(import.meta.env as Record<string, string | undefined>)
   if (!source) return syntheticQuote(normalized, seedOffset)
   try {
-    const response = await fetchWithTimeout(source.url(normalized))
-    if (!response.ok) return syntheticQuote(normalized, seedOffset)
-    const quote = source.parse(await response.json(), normalized)
-    return quote ?? syntheticQuote(normalized, seedOffset)
+    const quote = await fetchWithTimeout(source.url(normalized), {}, async (response) => {
+      if (!response.ok) return null
+      return source.parse(await response.json(), normalized)
+    }) as Quote | null
+    if (!quote) return syntheticQuote(normalized, seedOffset)
+    return quote
   } catch {
     return syntheticQuote(normalized, seedOffset)
   }

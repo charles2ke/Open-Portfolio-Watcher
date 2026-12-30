@@ -8,7 +8,7 @@ import { TickerCard } from './components/TickerCard'
 import { WatchForm } from './components/WatchForm'
 import { completeSignIn, loadUser, signIn, signOut } from './lib/auth'
 import { evaluateWatches } from './lib/alerts'
-import { alertKey, deliverAlerts } from './lib/notifications'
+import { deliverAlerts } from './lib/notifications'
 import { fetchQuote } from './lib/market'
 import { applyTheme, initialTheme, nextTheme } from './lib/theme'
 import { createWatch, loadWatches, removeWatch, saveWatches } from './lib/watchlist'
@@ -17,6 +17,7 @@ import { navigate } from './lib/navigation'
 import type { WatchDraft } from './lib/watchlist'
 import type { AlertDelivery } from './lib/notifications'
 import type { Provider, Quote, Theme, User, Watch } from './lib/types'
+import { mergeFetchedQuotes } from './lib/quoteMerge'
 
 const REFRESH_MS = 15000
 
@@ -47,9 +48,7 @@ export default function App() {
     void Promise.all(watches.map((watch) => fetchQuote(watch.symbol, tick))).then((results) => {
       if (cancelled) return
       setQuotes((current) => {
-        const next = { ...current }
-        for (const quote of results) next[quote.symbol] = quote
-        return next
+        return mergeFetchedQuotes(current, results)
       })
     })
     return () => {
@@ -96,7 +95,6 @@ export default function App() {
     let cancelled = false
     const sent = sentKeys.current
     const previouslySent = new Set(sent)
-    for (const alert of alerts) sent.add(alertKey(alert))
     void deliverAlerts(
       alerts,
       previouslySent,
@@ -106,7 +104,12 @@ export default function App() {
         if (cancelled || results.length === 0) return
         setDeliveries((current) => {
           const next = { ...current }
-          for (const result of results) next[result.key] = result
+          for (const result of results) {
+            next[result.key] = result
+            if (result.status === 'sent' || result.status === 'failed' || result.status === 'unconfirmed') {
+              sent.add(result.key)
+            }
+          }
           return next
         })
       },

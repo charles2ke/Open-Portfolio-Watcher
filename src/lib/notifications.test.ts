@@ -96,4 +96,19 @@ describe('deliverAlerts', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
     expect((await deliverAlerts([alert], new Set(), env))[0]).toMatchObject({ status: 'failed' })
   })
+
+  it('reports timed-out deliveries as unconfirmed without retrying', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockRejectedValue(new DOMException('Aborted', 'AbortError')),
+    )
+    const results = await deliverAlerts([alert], new Set(), env)
+    expect(results[0]).toMatchObject({ status: 'unconfirmed' })
+    vi.useRealTimers()
+
+    expect(
+      await deliverAlerts([alert], new Set(['MSFT:dip:5']), env),
+    ).toEqual([])
+  })
 })

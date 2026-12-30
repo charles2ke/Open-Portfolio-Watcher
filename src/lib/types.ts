@@ -30,6 +30,8 @@ export interface Quote {
   changePercent: number
   currency: string
   series: number[]
+  /** Whether the price came from a configured market data source. */
+  available?: boolean
 }
 
 export interface TriggeredAlert {

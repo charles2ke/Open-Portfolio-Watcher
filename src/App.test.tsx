@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { mergeFetchedQuotes } from './lib/quoteMerge'
 import { navigate } from './lib/navigation'
 import { STORAGE_KEYS, writeJSON } from './lib/storage'
 import type { Watch } from './lib/types'
@@ -24,6 +25,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  cleanup()
 })
 
 async function signInAsGuest() {
@@ -49,6 +53,11 @@ describe('App', () => {
   })
 
   it('restores an existing session and watchlist', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+    }))
     writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'google' })
     writeJSON(STORAGE_KEYS.watches, [watch])
     render(<App />)
@@ -56,6 +65,31 @@ describe('App', () => {
     await openPriceAlerts()
     await waitFor(() => expect(screen.getByTestId('ticker-MSFT')).toBeInTheDocument())
     await waitFor(() => expect(screen.getAllByRole('status').length).toBeGreaterThan(0))
+  })
+
+  it('refreshes quotes on an interval', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    let price = 110
+    const fetchMock = vi.fn().mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ price: price++, previousClose: 100, series: [100, price] }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [watch])
+    vi.useFakeTimers()
+    await act(async () => {
+      render(<App />)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Price Alerts' }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    const calls = fetchMock.mock.calls.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000)
+    })
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(calls)
   })
 
   it('wipes the stored watchlist on sign out', async () => {
@@ -143,24 +177,35 @@ describe('App', () => {
     vi.unstubAllEnvs()
   })
 
-  it('refreshes quotes on an interval', async () => {
-    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
-    writeJSON(STORAGE_KEYS.watches, [watch])
-    vi.useFakeTimers()
-    await act(async () => {
-      render(<App />)
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Price Alerts' }))
-    const before = screen.getByTestId('ticker-MSFT').textContent
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(15000)
-    })
-    expect(screen.getByTestId('ticker-MSFT').textContent).not.toBe(before)
+  it('keeps the last real quote when a refresh produces fallback data', () => {
+    const real = {
+      symbol: 'MSFT',
+      price: 110,
+      previousClose: 100,
+      changePercent: 10,
+      currency: 'USD',
+      series: [100, 110],
+    }
+    const fallback = { ...real, available: false as const }
+    expect(mergeFetchedQuotes({ MSFT: real }, [fallback])).toEqual({ MSFT: real })
+    expect(mergeFetchedQuotes({}, [fallback])).toEqual({ MSFT: fallback })
+    expect(mergeFetchedQuotes({ MSFT: fallback }, [fallback])).toEqual({ MSFT: fallback })
+    const live = { ...real, available: true as const }
+    expect(mergeFetchedQuotes({ MSFT: real }, [live])).toEqual({ MSFT: live })
   })
 
   it('delivers a triggered alert to the configured webhook once', async () => {
     vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true })
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      return { ok: true }
+    })
     vi.stubGlobal('fetch', fetchMock)
     writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
     writeJSON(STORAGE_KEYS.watches, [watch])

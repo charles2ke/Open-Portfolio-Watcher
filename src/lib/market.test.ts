@@ -57,6 +57,7 @@ describe('fetchQuote', () => {
   it('returns synthetic data when no API is configured', async () => {
     const quote = await fetchQuote('MSFT')
     expect(quote).toEqual(syntheticQuote('MSFT'))
+    expect(quote.available).toBe(false)
   })
 
   it('uses the configured API response', async () => {
@@ -77,6 +78,7 @@ describe('fetchQuote', () => {
       changePercent: 10,
       currency: 'EUR',
       series: [100, 110],
+      available: true,
     })
   })
 
