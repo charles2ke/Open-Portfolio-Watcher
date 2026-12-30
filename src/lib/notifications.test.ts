@@ -34,7 +34,20 @@ describe('resolveNotifier', () => {
 
 describe('alert payloads', () => {
   it('builds a stable key', () => {
-    expect(alertKey(alert)).toBe('MSFT:dip:5')
+    expect(alertKey(alert)).toBe(JSON.stringify(['MSFT', 'dip', 5, ['email'], ['trader@example.com']]))
+    expect(alertKey({ ...alert, destinations: ['other@example.com'] })).not.toBe(alertKey(alert))
+    expect(alertKey({ ...alert, channels: ['sms'] })).not.toBe(alertKey(alert))
+    const multi: TriggeredAlert = {
+      ...alert,
+      channels: ['sms', 'email'],
+      destinations: ['+15551234567', 'trader@example.com'],
+    }
+    expect(alertKey(multi)).toBe(
+      alertKey({ ...multi, channels: [...multi.channels].reverse(), destinations: [...multi.destinations].reverse() }),
+    )
+    expect(alertKey({ ...alert, destinations: ['a:b', 'c'] })).not.toBe(
+      alertKey({ ...alert, destinations: ['a', 'b:c'] }),
+    )
   })
 
   it('includes a human readable message', () => {
@@ -61,7 +74,7 @@ describe('deliverAlerts', () => {
     const results = await deliverAlerts([alert], new Set(), {})
     expect(results).toEqual([
       {
-        key: 'MSFT:dip:5',
+        key: alertKey(alert),
         status: 'skipped',
         detail: 'No alert webhook configured — showing in-app only.',
       },
@@ -73,7 +86,7 @@ describe('deliverAlerts', () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true })
     vi.stubGlobal('fetch', fetchMock)
     const results = await deliverAlerts([alert], new Set(), env, () => '2024-01-02T00:00:00.000Z')
-    expect(results[0]).toMatchObject({ key: 'MSFT:dip:5', status: 'sent' })
+    expect(results[0]).toMatchObject({ key: alertKey(alert), status: 'sent' })
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('https://relay.example/alerts')
     expect(init).toMatchObject({
@@ -108,7 +121,7 @@ describe('deliverAlerts', () => {
     vi.useRealTimers()
 
     expect(
-      await deliverAlerts([alert], new Set(['MSFT:dip:5']), env),
+      await deliverAlerts([alert], new Set([alertKey(alert)]), env),
     ).toEqual([])
   })
 })

@@ -43,9 +43,15 @@ export function resolveNotifier(env: Record<string, string | undefined>): Notifi
   return { url }
 }
 
-/** Stable identity of an alert so the same threshold crossing is sent once. */
+/** Stable identity of an alert and its delivery targets. */
 export function alertKey(alert: TriggeredAlert): string {
-  return `${alert.symbol}:${alert.direction}:${alert.threshold}`
+  return JSON.stringify([
+    alert.symbol,
+    alert.direction,
+    alert.threshold,
+    [...alert.channels].sort(),
+    [...alert.destinations].sort(),
+  ])
 }
 
 export function buildAlertPayload(alert: TriggeredAlert, sentAt: string): AlertPayload {

@@ -87,8 +87,14 @@ export default function App() {
   }, [])
 
   const handleRemove = useCallback((id: string) => {
+    const removed = watches.filter((watch) => watch.id === id)
+    setQuotes((current) => {
+      const next = { ...current }
+      for (const watch of removed) delete next[watch.symbol]
+      return next
+    })
     setWatches((current) => removeWatch(current, id))
-  }, [])
+  }, [watches])
 
   const alerts = useMemo(() => evaluateWatches(watches, quotes), [watches, quotes])
 

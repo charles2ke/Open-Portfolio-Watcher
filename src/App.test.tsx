@@ -240,6 +240,91 @@ describe('App', () => {
     expect(msftPosts).toHaveLength(1)
   })
 
+  it('separates pending delivery outcomes when a watch destination changes', async () => {
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    const resolveRelays: Array<(value: { ok: boolean }) => void> = []
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      return new Promise<{ ok: boolean }>((resolve) => resolveRelays.push(resolve))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [{ ...watch, dipPercent: 5 }])
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => expect(resolveRelays).toHaveLength(1))
+
+    await userEvent.click(screen.getByRole('button', { name: /Remove MSFT/ }))
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'MSFT')
+    await userEvent.type(screen.getByLabelText('Email address'), 'other@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+    await waitFor(() => expect(resolveRelays).toHaveLength(2))
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(posts.map(([, init]) => JSON.parse(String(init.body)).destinations)).toEqual([
+      ['ada@example.com'],
+      ['other@example.com'],
+    ])
+
+    await act(async () => {
+      resolveRelays[0]({ ok: true })
+      await Promise.resolve()
+    })
+    expect(screen.queryByTestId('alert-status-MSFT')).toBeNull()
+    await act(async () => {
+      resolveRelays[1]({ ok: false })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('Failed'))
+  })
+
+  it('waits for a fresh quote before alerting a replacement watch', async () => {
+    vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    let resolveRefresh: ((value: { ok: boolean; json: () => Promise<object> }) => void) | undefined
+    let quoteRequests = 0
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).startsWith('https://api.example/quote/')) {
+        quoteRequests += 1
+        if (quoteRequests > 1) {
+          return new Promise((resolve) => { resolveRefresh = resolve })
+        }
+        return {
+          ok: true,
+          json: async () => ({ price: 90, previousClose: 100, series: [100, 90] }),
+        }
+      }
+      return { ok: true }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    writeJSON(STORAGE_KEYS.watches, [{ ...watch, dipPercent: 5 }])
+    render(<App />)
+    await openPriceAlerts()
+    await waitFor(() => expect(screen.getByTestId('alert-status-MSFT')).toHaveTextContent('Sent'))
+
+    await userEvent.click(screen.getByRole('button', { name: /Remove MSFT/ }))
+    await userEvent.type(screen.getByLabelText('Ticker symbol'), 'MSFT')
+    await userEvent.type(screen.getByLabelText('Email address'), 'other@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add to watchlist' }))
+    await waitFor(() => expect(resolveRefresh).toBeDefined())
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    await act(async () => {
+      resolveRefresh?.({
+        ok: true,
+        json: async () => ({ price: 100, previousClose: 100, series: [100, 100] }),
+      })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(screen.getByTestId('ticker-MSFT')).toHaveTextContent('100.00'))
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
   it('reserves duplicate alert keys only once in the same batch', async () => {
     vi.stubEnv('VITE_ALERT_WEBHOOK_URL', 'https://relay.example/alerts')
     vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')

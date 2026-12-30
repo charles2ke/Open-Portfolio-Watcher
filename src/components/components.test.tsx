@@ -129,8 +129,8 @@ describe('AlertsPanel', () => {
           },
         ]}
         deliveries={{
-          'MSFT:rise:5': {
-            key: 'MSFT:rise:5',
+          [JSON.stringify(['MSFT', 'rise', 5, ['email'], ['ada@example.com']])]: {
+            key: JSON.stringify(['MSFT', 'rise', 5, ['email'], ['ada@example.com']]),
             status: 'sent',
             detail: 'Delivered to ada@example.com.',
           },

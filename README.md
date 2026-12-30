@@ -139,8 +139,8 @@ Pages workflow for production.
    in demo mode) and feed the sparkline on each ticker card. Demo quotes are labelled; after a
    failed refresh, the last real quote is marked stale until a new quote arrives.
 4. When a current real quote crosses a threshold the alert is shown in the alerts panel and, when
-   configured, POSTed once to your relay, which is responsible for the actual email, SMS or WhatsApp
-   delivery. Demo and stale quotes do not trigger alerts.
+   configured, POSTed once per channel and destination selection to your relay, which is responsible
+   for the actual email, SMS or WhatsApp delivery. Demo and stale quotes do not trigger alerts.
 
 ## Project structure
 
