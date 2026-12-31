@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   NOT_AVAILABLE,
   describeProvenance,
@@ -8,6 +8,7 @@ import {
   formatPercent,
   freshnessDays,
   freshnessLabel,
+  localDate,
 } from './format'
 import type { Provenance } from './types'
 
@@ -20,6 +21,20 @@ const provenance: Provenance = {
 }
 
 describe('formatting helpers', () => {
+  it('formats the calendar date from local components', () => {
+    expect(localDate(new Date(2026, 0, 2, 0, 5))).toBe('2026-01-02')
+    expect(localDate(new Date(2026, 11, 31, 23, 55))).toBe('2026-12-31')
+  })
+
+  it('uses the local date even when it differs from UTC', () => {
+    const instant = new Date('2026-01-01T23:30:00Z')
+    vi.spyOn(instant, 'getFullYear').mockReturnValue(2026)
+    vi.spyOn(instant, 'getMonth').mockReturnValue(0)
+    vi.spyOn(instant, 'getDate').mockReturnValue(2)
+    expect(localDate(instant)).toBe('2026-01-02')
+    expect(instant.toISOString().slice(0, 10)).toBe('2026-01-01')
+  })
+
   it('formats currency, percentages and numbers', () => {
     expect(formatCurrency(1234.5, 'USD')).toBe('1,234.50 USD')
     expect(formatCurrency(1234.5, 'JPY', 0)).toBe('1,235 JPY')

@@ -3,6 +3,7 @@ import { AS_OF, DATA_PROVIDER, DATA_SOURCE, RETRIEVED_AT, UNIVERSE } from '../un
 import { MACRO_SERIES } from '../macro'
 import { CALCULATION_VERSION, MODEL_VERSION } from '../reports'
 import { INTERPRETATION_DISCLAIMER } from '../orchestrator'
+import { BackupPanel } from './BackupPanel'
 import { DataTable, Disclaimer, MetricGrid, Panel } from './primitives'
 import type { ResearchAlert } from '../types'
 
@@ -10,11 +11,13 @@ interface Props {
   rules: AlertRule[]
   alerts: ResearchAlert[]
   onChangeRules: (rules: AlertRule[]) => void
+  onRestored: () => void
 }
 
-export function SettingsView({ rules, alerts, onChangeRules }: Props) {
+export function SettingsView({ rules, alerts, onChangeRules, onRestored }: Props) {
   return (
     <div className="stack">
+      <BackupPanel onRestored={onRestored} />
       <Panel title="Alert rules" subtitle="Price, earnings, valuation, dividend, technical, concentration and macro">
         <DataTable
           caption="Alert rules"
@@ -87,8 +90,8 @@ export function SettingsView({ rules, alerts, onChangeRules }: Props) {
         />
         <Disclaimer>
           This build ships with a bundled, explicitly synthetic dataset so that every calculation is reproducible. It
-          contains no real company financials. Connect a licensed market-data provider behind the same provider
-          interface to research real securities.
+          contains no real company financials. With a fundamentals provider configured, the search box can
+          also look up real securities. They are shown separately and never mixed with this dataset.
         </Disclaimer>
         <Disclaimer>{INTERPRETATION_DISCLAIMER}</Disclaimer>
       </Panel>

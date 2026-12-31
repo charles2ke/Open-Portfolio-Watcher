@@ -10,7 +10,8 @@
 An investment research and portfolio intelligence workspace. Discover securities with an
 institutional screener, research a company across ten analysis tabs, value it with an editable DCF,
 construct and stress-test a portfolio, map macro exposure, and save every analysis as a frozen
-report — plus the original price-alert watchlist with email, SMS and WhatsApp alerts.
+report — plus the original price-alert watchlist with email, SMS and WhatsApp alerts. Import your own
+transactions for tax lots, tax reports, returns and net worth.
 
 🔗 **Live app:** https://charles2ke.github.io/Open-Portfolio-Watcher/
 
@@ -41,6 +42,13 @@ report — plus the original price-alert watchlist with email, SMS and WhatsApp 
 - **Alert channels** — email, SMS and WhatsApp, with per-channel destination validation.
 - **Google-style movement chart** — sparkline with price, currency and percentage change, refreshed
   every 15 seconds.
+- **Alert hygiene** — each threshold is sent once, then waits for the price to return inside it and for
+  a cooldown (60 minutes by default). Each ticker can also have quiet hours and absolute price targets.
+- **Your own transactions** — import broker CSV files with a preview, and record splits, mergers, ticker
+  changes and spin-offs.
+- **Tax lots and returns** — FIFO and average-cost gains, dividends, and time- and money-weighted returns.
+- **Encrypted backup** — move everything you created to another browser with one passphrase-protected file.
+- **Installable** — opens offline after the first visit, with last-known prices labelled as stale.
 - **Dark theme toggle** — respects your system preference and remembers your choice.
 - **Mobile first** — responsive layout, 44px touch targets and no horizontal overflow at 360px:
   wide research tables scroll inside their own panel and the module bar scrolls with snapping.
@@ -63,12 +71,59 @@ global security search (name, ticker or exchange) is available from every screen
 | Quant | Monthly and day-of-week seasonality with sample size and statistical significance, drawdowns, return distribution, autocorrelation and earnings/macro event studies. |
 | Competition | Peer metric comparison, moat dimensions, market-share trends where available, innovation, capital allocation, threats, risks and catalysts. |
 | Dividends | Yield, payout and FCF payout ratios, growth streaks, CAGRs, cuts, an explainable safety breakdown and a DRIP simulator over 5/10/20 years. |
-| Portfolio | Positions, transactions, cash, benchmark, risk metrics (volatility, beta, drawdown, VaR, expected shortfall, liquidity, rate sensitivity), exposures, correlation matrix, stress scenarios, risk heat map, investor profile, target allocation, rebalancing and dividend income. |
+| Portfolio | Positions, transactions, cash, benchmark, risk metrics (volatility, beta, drawdown, VaR, expected shortfall, liquidity, rate sensitivity), exposures, correlation matrix, stress scenarios, risk heat map, investor profile, target allocation, rebalancing and dividend income. Cash and totals use the account currency; incomplete holdings are identified and portfolio-wide risk metrics are withheld rather than presented as a complete portfolio. |
+| Accounts & Tax | CSV import, corporate actions, tax report (CSV/PDF), time- and money-weighted returns, net worth across accounts with other assets and liabilities, expected dividends and a what-if trade preview. |
 | Macro | Policy rates, yield curve, inflation, growth, labour, spreads, dollar, oil and index series, a macro-to-portfolio exposure map and scenario estimates. |
 | Watchlists | Multiple lists with price movement, valuation, earnings date and triggered alerts. |
 | Reports | Saved analyses with the frozen snapshot, assumptions, model and calculation versions, exportable to CSV or PDF. |
 | Price Alerts | The original dip/rise watchlist with email, SMS and WhatsApp alert channels. |
-| Settings | Alert rules, triggered alerts and full data provenance. |
+| Settings | Encrypted backup and restore, alert rules, triggered alerts and full data provenance. |
+
+### Importing transactions
+
+Open **Accounts & Tax → Import** and choose a CSV file. Nothing changes until you confirm the preview,
+which marks each row as new, duplicate or error. Importing the same file again adds nothing. The column
+mapping is remembered for each account.
+
+Reversed or cancelled trades (rows with an unexpected negative amount) are reported as errors rather than
+imported as new trades, so correct those by hand.
+
+A mapped total amount on a buy or sale must match quantity × price, with or without the fee, or the row
+is reported as an error. Rows that would sell more shares than were held are also rejected, together
+with that security's other trades in the file; add the earlier purchases or the opening position first.
+
+| Layout | Expected columns |
+| --- | --- |
+| Generic CSV | Date, Type, Ticker, Quantity, Price, Amount, Fee, Currency, FX rate, Ratio, New ticker (common synonyms are recognised) |
+| Ghostfolio-style | Date, Code, Quantity, Action, Price, Fee, Currency |
+| Wealthfolio-style | Date, Symbol, Quantity, Activity type, Unit price, Amount, Fee, Currency |
+| US broker history | Date, Action, Symbol, Quantity, Price, Fees & Comm, Amount |
+
+The named layouts follow commonly published column names and have not been checked against a live export
+from each product. Map the columns by hand if yours differs.
+
+### How gains and returns are calculated
+
+- **Lots** — FIFO or average cost. Buy fees are added to the cost and sell fees are taken off the
+  proceeds. Foreign trades use the exchange rate recorded on each transaction; without one, the gain is
+  "not available". A partial FIFO disposal from same-day purchases with different per-share costs has
+  unavailable basis because acquisition times are not retained; selling the intact cohort retains its
+  known aggregate basis.
+- **Not covered** — wash sales, short sales, and country-specific tax rules. Mergers are stock-for-stock;
+  record a cash merger as a sale. The report is a working paper for you or your accountant, not tax advice.
+- **Returns** — cover investments, not the cash balance. The time-weighted return needs a daily price
+  history, which only the sample securities have. For real securities the app shows the money-weighted
+  (IRR) and Modified Dietz returns when all active holdings have prices dated on the valuation date;
+  stale, undated or future-dated endpoint prices make performance returns unavailable. A fetched quote
+  keeps the provider's observation date. Accounts holding only sample securities, with no later
+  activity, are measured up to the last sample close. IRR is withheld when net cash flows change
+  direction more than once, because a unique rate cannot be assured.
+  Sample prices do not reflect recorded corporate actions, so affected holdings require an
+  action-consistent manual endpoint price before gain and returns are available. Enter or refresh
+  that price for any holding, including sample securities, in the Net worth tab. Valuations also
+  withhold affected holdings when the price is undated or predates the latest recorded action.
+- **Trade previews** — weights and risk estimates require positive net portfolio value; previews are
+  rejected when cash liabilities leave the portfolio with zero or negative equity.
 
 ## Data honesty
 
@@ -84,9 +139,20 @@ fictional. The application is deliberately built so that:
   statistical significance shown so historical noise is not presented as an edge;
 - saved reports keep the values calculated at generation time, so historical research does not
   silently change when the data is refreshed.
+- portfolio totals and risk reports are marked unavailable when any holding lacks a supported
+  account-currency price; negative cash is retained as a liability and cash uses the account currency.
+- when net portfolio value is zero or negative, the dashboard and portfolio withhold weights and
+  risk metrics (including saved risk metrics), rather than treating zero weights as meaningful.
+- dashboard and portfolio valuation include manual prices in the account currency, taking precedence
+  over sample prices. Complete price coverage permits a total even when sample histories do not support
+  risk metrics; dividend income is withheld when holdings are omitted from its calculation.
 
-Connect a licensed market-data provider behind the same provider interface to research real
-securities.
+### Real securities
+
+Set `VITE_FUNDAMENTALS_PROVIDER` to look up real tickers from the search box. The Financials, Valuation
+and Dividends tabs then show what the provider reports, each value with its source, as-of date and
+retrieval time, and "not available" for anything missing. Real and synthetic data are never mixed.
+Earnings estimates, ownership, technicals and news still cover the sample securities only.
 
 ## Getting started
 
@@ -107,7 +173,8 @@ npm run preview      # serve the production bundle on http://localhost:4173
 ```
 
 The app is a fully static single-page app: your session, watchlist and theme live in
-`localStorage`, so it can be hosted on GitHub Pages without a backend.
+`localStorage`, so it can be hosted on GitHub Pages without a backend. Clearing site data deletes them,
+so export a backup from **Settings** first.
 
 ## Configuration
 
@@ -122,14 +189,16 @@ local demo session and quotes come from a deterministic offline price series.
 | `VITE_QUOTE_API_URL` | Self-hosted quote API prefix; the ticker symbol is appended to the URL. Takes precedence over `VITE_MARKET_PROVIDER`. |
 | `VITE_MARKET_PROVIDER` | Market data vendor: `finnhub` or `alphavantage`. |
 | `VITE_MARKET_API_KEY` | API key for the selected market data vendor. |
+| `VITE_FUNDAMENTALS_PROVIDER` | Fundamentals vendor for real securities: `alphavantage`. Not needed when `VITE_MARKET_PROVIDER` is already `alphavantage`. |
+| `VITE_FUNDAMENTALS_API_KEY` | API key for the fundamentals vendor. Defaults to `VITE_MARKET_API_KEY` when both use the same vendor. |
 | `VITE_ALERT_WEBHOOK_URL` | Relay endpoint that delivers triggered alerts over email, SMS and WhatsApp. |
 
 Add them to a `.env.local` file for local development, or as repository variables consumed by the
 Pages workflow for production.
 
 > **Every `VITE_` value is public.** It is inlined into the JavaScript bundle that anyone can read,
-> so `VITE_MARKET_API_KEY` must be a read-only quote key you are happy to expose (or, better, keep
-> the key in a proxy behind `VITE_QUOTE_API_URL`). `VITE_QUOTE_API_URL` and `VITE_ALERT_WEBHOOK_URL`
+> so `VITE_MARKET_API_KEY` and `VITE_FUNDAMENTALS_API_KEY` must be read-only data keys you are happy to expose (or, better, keep
+> the quote key in a proxy behind `VITE_QUOTE_API_URL`). `VITE_QUOTE_API_URL` and `VITE_ALERT_WEBHOOK_URL`
 > are ignored unless they are HTTPS or a same-origin path.
 
 ## How it works
@@ -141,6 +210,12 @@ Pages workflow for production.
    in demo mode) and feed the sparkline on each ticker card.
 4. When a movement crosses a threshold the alert is shown in the alerts panel and, when configured,
    POSTed once to your relay, which is responsible for the actual email, SMS or WhatsApp delivery.
+5. The same threshold is sent again only after the price has returned inside it *and* the cooldown has
+   passed. The return can occur during cooldown; if the price crosses again and remains outside, the
+   alert becomes eligible at the first refresh after cooldown ends. This survives a reload. Quiet hours
+   delay an alert: it is sent when they end if the threshold is still crossed. A failed delivery is not
+   retried until the threshold re-arms. Previously an alert was sent once per page session, so a reload
+   sent it again and a second crossing never did.
 
 ## Project structure
 
@@ -167,8 +242,12 @@ Unit tests sit next to the code they cover (`*.test.ts`/`*.test.tsx`).
 - **Signing out wipes it.** Logging out removes the session *and* the watchlist, because the
   watchlist holds the email addresses and phone numbers used for alerts — they must not outlive the
   session on a shared device.
-- **What leaves the browser.** Ticker symbols go to the configured quote API; a triggered alert
-  POSTs the symbol, the movement and the destinations you entered to your own relay. Both must be
+- **Research data stays until you clear it.** Portfolios, transactions, screens and reports are kept after
+  logging out, so do not enter them on a shared device.
+- **Backups are encrypted.** The export uses AES-256-GCM with a key derived from your passphrase. It holds
+  your alert destinations but no sign-in details or API keys. A lost passphrase cannot be recovered.
+- **What leaves the browser.** Ticker symbols go to the configured quote and fundamentals APIs; a triggered alert
+  POSTs the symbol, the movement and the destinations you entered to your own relay. All must be
   HTTPS. In demo mode nothing leaves the browser at all.
 - **Sign-in.** OpenID Connect redirects use a `state` and `nonce` generated from
   `crypto.getRandomValues`, and the returned token is checked for issuer, audience and expiry before
@@ -185,13 +264,15 @@ Vulnerability reports are welcome — see [SECURITY.md](SECURITY.md).
 | Integration | Configuration | Behaviour |
 | --- | --- | --- |
 | Microsoft Entra ID / Google | `VITE_MICROSOFT_CLIENT_ID`, `VITE_MICROSOFT_TENANT_ID`, `VITE_GOOGLE_CLIENT_ID` | Real OpenID Connect redirect sign-in; falls back to a local demo session. |
-| Finnhub | `VITE_MARKET_PROVIDER=finnhub`, `VITE_MARKET_API_KEY` | Live price and previous close from `/quote`; the sparkline uses the day's open, low, high and current price. |
+| Finnhub | `VITE_MARKET_PROVIDER=finnhub`, `VITE_MARKET_API_KEY` | Live price and previous close from `/quote`; the sparkline uses the day's open, low, high and current price. The trading date is unknown because the quote lacks an exchange timezone. |
 | Alpha Vantage | `VITE_MARKET_PROVIDER=alphavantage`, `VITE_MARKET_API_KEY` | Live price and previous close from `GLOBAL_QUOTE`; the sparkline uses the day's open, low, high and current price. |
-| Self-hosted quote API | `VITE_QUOTE_API_URL` | The app's own contract: `{ price, previousClose?, currency?, series[] }`. |
-| Alert relay (email / SMS / WhatsApp) | `VITE_ALERT_WEBHOOK_URL` | Every newly triggered threshold is POSTed once; the alerts panel shows `Sent`, `Failed` or `In-app only`. |
+| Alpha Vantage fundamentals | `VITE_FUNDAMENTALS_PROVIDER=alphavantage`, `VITE_FUNDAMENTALS_API_KEY` | Company overview and annual statements for a real ticker: four requests per lookup, cached for 24 hours. |
+| Self-hosted quote API | `VITE_QUOTE_API_URL` | The app's own contract: `{ price, previousClose?, currency?, series[], asOf? }` (`asOf` is `YYYY-MM-DD`). |
+| Alert relay (email / SMS / WhatsApp) | `VITE_ALERT_WEBHOOK_URL` | Every newly triggered threshold is POSTed once, then again only after it re-arms and the cooldown has passed; the alerts panel shows `Sent`, `Failed` or `In-app only`. |
 
-Any failing or missing integration degrades gracefully: quotes fall back to the deterministic
-offline series and alerts remain visible in the app.
+Any failing or missing integration degrades gracefully. When a configured quote provider fails, the card
+shows the last known price labelled as stale, or a simulated price labelled as such, and pauses alerts for
+that ticker until a live quote arrives.
 
 ### Alert relay contract
 
@@ -209,6 +290,10 @@ The browser POSTs a JSON body to `VITE_ALERT_WEBHOOK_URL`:
   "sentAt": "2024-01-02T15:04:05.000Z"
 }
 ```
+
+Absolute price targets add `"target": { "price", "currency" }` with the current price; `threshold` is then the
+target price instead of a percentage. When the provider does not report a currency, `currency` is an empty
+string and `currencyAssumed: true` is included so the payload does not present a default as reported.
 
 Point it at a small serverless function that forwards the payload to your providers (for example
 SendGrid for email and Twilio for SMS and WhatsApp). Because this is a static site, provider

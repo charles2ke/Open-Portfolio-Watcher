@@ -176,7 +176,7 @@ describe('SettingsView', () => {
   it('edits alert rules and lists provenance', async () => {
     const onChangeRules = vi.fn()
     const rules = defaultRules(['ARCL'])
-    render(<SettingsView rules={rules} alerts={[]} onChangeRules={onChangeRules} />)
+    render(<SettingsView rules={rules} alerts={[]} onChangeRules={onChangeRules} onRestored={vi.fn()} />)
     expect(screen.getByText('No rule is currently triggered.')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('price-ARCL threshold'), { target: { value: '8' } })
@@ -187,7 +187,7 @@ describe('SettingsView', () => {
   })
 
   it('lists triggered alerts', () => {
-    render(<SettingsView rules={defaultRules([])} alerts={[alert]} onChangeRules={vi.fn()} />)
+    render(<SettingsView rules={defaultRules([])} alerts={[alert]} onChangeRules={vi.fn()} onRestored={vi.fn()} />)
     expect(screen.getByText(alert.message)).toBeInTheDocument()
   })
 })

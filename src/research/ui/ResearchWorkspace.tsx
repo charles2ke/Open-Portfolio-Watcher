@@ -1,22 +1,25 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { MODULES, type ModuleId } from './modules'
 import { GlobalSearch } from './GlobalSearch'
+import { AccountsView } from './AccountsView'
 import { DashboardView } from './DashboardView'
 import { DiscoverView } from './DiscoverView'
 import { CompanyView } from './CompanyView'
+import { ProviderCompanyView } from './ProviderCompanyView'
 import { PortfolioView } from './PortfolioView'
 import { MacroView } from './MacroView'
 import { WatchlistsView } from './WatchlistsView'
 import { ReportsView } from './ReportsView'
 import { SettingsView } from './SettingsView'
+import { resolveFundamentalsSource } from '../fundamentalsProviders'
 import { buildHoldings } from '../risk'
+import { baseCurrency } from '../ledger'
 import { defaultRules, evaluateRules, type AlertRule } from '../researchAlerts'
 import { createReport } from '../reports'
 import { AS_OF, getCompany } from '../universe'
 import { MACRO_SERIES } from '../macro'
 import {
   defaultPortfolio,
-  defaultWatchlists,
   loadPortfolios,
   loadProfile,
   loadReports,
@@ -35,20 +38,29 @@ import type { SavedScreen } from '../screener'
 import type { InvestorProfile, Portfolio, ResearchReport, ResearchWatchlist } from '../types'
 
 /** The research platform shell: navigation, global search and every module. */
-export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
-  const [module, setModule] = useState<ModuleId>('alerts')
+export function ResearchWorkspace({
+  alertsSlot,
+  initialModule = 'alerts',
+  onRestored,
+}: {
+  alertsSlot: ReactNode
+  initialModule?: ModuleId
+  /** Called after a backup replaced the stored data, so the app can reload it. */
+  onRestored: () => void
+}) {
+  const [module, setModule] = useState<ModuleId>(initialModule)
+  const [source] = useState(() => resolveFundamentalsSource(import.meta.env as Record<string, string | undefined>))
+  const [lookup, setLookup] = useState<string | null>(null)
   const [ticker, setTicker] = useState<string | null>(null)
   const [portfolios, setPortfolios] = useState<Portfolio[]>(() => {
     const stored = loadPortfolios()
     return stored.length > 0 ? stored : [defaultPortfolio()]
   })
   const [portfolioId, setPortfolioId] = useState<string>(() => portfolios[0].id)
-  const [watchlists, setWatchlists] = useState<ResearchWatchlist[]>(() => {
-    const stored = loadWatchlists()
-    return stored.length > 0 ? stored : defaultWatchlists()
-  })
+  const [watchlists, setWatchlists] = useState<ResearchWatchlist[]>(() => loadWatchlists())
   const [reports, setReports] = useState<ResearchReport[]>(() => loadReports())
   const [screens, setScreens] = useState<SavedScreen[]>(() => loadScreens())
+  const [unsaved, setUnsaved] = useState(false)
   const [profile, setProfile] = useState<InvestorProfile>(() => loadProfile())
 
   const portfolio = selectPortfolio(portfolios, portfolioId)
@@ -61,9 +73,11 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
   // instead of leaving the reader stranded mid-page at the previous offset.
   useEffect(() => {
     globalThis.scrollTo(0, 0)
-  }, [module, ticker])
+  }, [module, ticker, lookup])
 
-  useEffect(() => savePortfolios(portfolios), [portfolios])
+  // Only the write itself reveals whether storage is full.
+  // oxlint-disable-next-line react/set-state-in-effect
+  useEffect(() => setUnsaved(!savePortfolios(portfolios)), [portfolios])
   useEffect(() => saveWatchlists(watchlists), [watchlists])
   useEffect(() => saveReports(reports), [reports])
   useEffect(() => saveScreens(screens), [screens])
@@ -71,7 +85,7 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
   useEffect(() => saveRules(rules), [rules])
 
   const alerts = useMemo(() => {
-    const holdings = buildHoldings(portfolio.positions, portfolio.cash).map((holding) => ({
+    const holdings = buildHoldings(portfolio.positions, portfolio.cash, baseCurrency(portfolio)).map((holding) => ({
       ticker: holding.ticker,
       weight: holding.weight,
     }))
@@ -80,7 +94,25 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
 
   function openCompany(next: string) {
     setTicker(next)
+    setLookup(null)
     setModule('company')
+  }
+
+  function savePortfolio(next: Portfolio) {
+    setPortfolios((current) =>
+      current.some((entry) => entry.id === next.id)
+        ? current.map((entry) => (entry.id === next.id ? next : entry))
+        : [...current, next],
+    )
+    setPortfolioId(next.id)
+  }
+
+  function undoPortfolio(id: string, previous: Portfolio | undefined) {
+    setPortfolios((current) =>
+      previous
+        ? current.map((entry) => (entry.id === id ? previous : entry))
+        : current.filter((entry) => entry.id !== id),
+    )
   }
 
   function addToWatchlist(watchlistId: string, symbol: string) {
@@ -156,7 +188,26 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
       </nav>
 
       <main className="workspace__main">
-        <GlobalSearch onSelect={openCompany} />
+        {unsaved ? (
+          <p className="form-error" role="alert">
+            Your portfolio changes could not be saved: this browser’s storage is full or blocked. They will be lost when
+            you close or reload this page. A backup will not include them.
+          </p>
+        ) : null}
+        <GlobalSearch
+          onSelect={openCompany}
+          lookup={
+            source
+              ? {
+                  label: source.label,
+                  onLookup: (symbol) => {
+                    setLookup(symbol)
+                    setModule('company')
+                  },
+                }
+              : undefined
+          }
+        />
         <h2 className="workspace__title">{MODULES.find((entry) => entry.id === module)?.label}</h2>
 
         {module === 'dashboard' ? (
@@ -180,7 +231,10 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
             onOpenCompany={openCompany}
           />
         ) : null}
-        {module === 'company' ? (
+        {module === 'company' && lookup && source ? (
+          <ProviderCompanyView key={lookup} symbol={lookup} source={source} />
+        ) : null}
+        {module === 'company' && !lookup ? (
           <CompanyView
             ticker={ticker}
             watchlists={watchlists}
@@ -192,12 +246,18 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
           <PortfolioView
             portfolio={portfolio}
             profile={profile}
-            onChangePortfolio={(next) =>
-              setPortfolios((current) => current.map((entry) => (entry.id === next.id ? next : entry)))
-            }
+            onChangePortfolio={savePortfolio}
             onChangeProfile={setProfile}
             onOpenCompany={openCompany}
             onSaveReport={saveReport}
+          />
+        ) : null}
+        {module === 'accounts' ? (
+          <AccountsView
+            portfolio={portfolio}
+            portfolios={portfolios}
+            onSave={savePortfolio}
+            onUndo={undoPortfolio}
           />
         ) : null}
         {module === 'macro' ? <MacroView portfolio={portfolio} /> : null}
@@ -217,7 +277,7 @@ export function ResearchWorkspace({ alertsSlot }: { alertsSlot: ReactNode }) {
         ) : null}
         {module === 'alerts' ? alertsSlot : null}
         {module === 'settings' ? (
-          <SettingsView rules={rules} alerts={alerts} onChangeRules={setRules} />
+          <SettingsView rules={rules} alerts={alerts} onChangeRules={setRules} onRestored={onRestored} />
         ) : null}
       </main>
     </div>

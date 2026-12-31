@@ -1,15 +1,26 @@
 import { Sparkline } from './Sparkline'
-import { CHANNEL_LABELS, evaluateWatch } from '../lib/alerts'
-import type { Quote, Watch } from '../lib/types'
+import { CHANNEL_LABELS, evaluateWatches } from '../lib/alerts'
+import { DEFAULT_COOLDOWN_MINUTES } from '../lib/alertHygiene'
+import { alertKey } from '../lib/notifications'
+import type { AlertDelivery } from '../lib/notifications'
+import type { Quote, TriggeredAlert, Watch } from '../lib/types'
 
 interface Props {
   watch: Watch
   quote?: Quote
+  deliveries?: Record<string, AlertDelivery>
   onRemove: (id: string) => void
 }
 
-export function TickerCard({ watch, quote, onRemove }: Props) {
-  const alert = quote ? evaluateWatch(watch, quote) : null
+/** Says "sent" only when the relay accepted the alert. */
+function alertText(alert: TriggeredAlert, delivery: AlertDelivery | undefined): string {
+  const name = `${alert.direction === 'dip' ? 'Dip' : 'Rise'}${alert.target ? ' target' : ''}`
+  if (delivery?.status === 'sent') return `${name} alert sent to ${alert.destinations.join(', ')}`
+  return delivery ? `${name} threshold crossed. ${delivery.detail}` : `${name} threshold crossed.`
+}
+
+export function TickerCard({ watch, quote, deliveries = {}, onRemove }: Props) {
+  const alerts = evaluateWatches([watch], { [watch.symbol]: quote })
   const positive = (quote?.changePercent ?? 0) >= 0
 
   return (
@@ -19,6 +30,12 @@ export function TickerCard({ watch, quote, onRemove }: Props) {
           <h3 className="ticker__symbol">{watch.symbol}</h3>
           <p className="ticker__meta">
             Dip {watch.dipPercent}% · Rise {watch.risePercent}%
+          </p>
+          <p className="ticker__meta">
+            {watch.targetBelow ? `At or below ${watch.targetBelow} · ` : ''}
+            {watch.targetAbove ? `At or above ${watch.targetAbove} · ` : ''}
+            Cooldown {watch.cooldownMinutes ?? DEFAULT_COOLDOWN_MINUTES} min
+            {watch.quietStart ? ` · Quiet ${watch.quietStart}–${watch.quietEnd}` : ''}
           </p>
         </div>
         <button
@@ -41,6 +58,7 @@ export function TickerCard({ watch, quote, onRemove }: Props) {
               {positive ? '▲' : '▼'} {Math.abs(quote.changePercent).toFixed(2)}%
             </span>
           </div>
+          {quote.fallback ? <p className="ticker__meta">{quote.fallback} Alerts are paused.</p> : null}
           <Sparkline
             series={quote.series}
             positive={positive}
@@ -57,12 +75,11 @@ export function TickerCard({ watch, quote, onRemove }: Props) {
         ))}
       </ul>
 
-      {alert ? (
-        <p className={`ticker__alert is-${alert.direction}`} role="status">
-          {alert.direction === 'dip' ? 'Dip' : 'Rise'} alert sent to{' '}
-          {alert.destinations.join(', ')}
+      {alerts.map((alert) => (
+        <p key={alertKey(alert)} className={`ticker__alert is-${alert.direction}`} role="status">
+          {alertText(alert, deliveries[alertKey(alert)])}
         </p>
-      ) : null}
+      ))}
     </article>
   )
 }

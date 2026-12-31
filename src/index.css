@@ -821,6 +821,11 @@ h3 {
   gap: 0.6rem;
 }
 
+.filters label {
+  /* Keeps a select with long options inside its column. */
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .filters label,
 .filters__row label {
   display: grid;
@@ -1056,4 +1061,15 @@ h3 {
     white-space: nowrap;
     scroll-snap-align: start;
   }
+}
+
+.watch-form__more {
+  margin-bottom: 1rem;
+}
+
+.watch-form__more summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
 }

@@ -107,3 +107,14 @@ describe('mutations', () => {
     expect(toggleChannel(['email', 'sms'], 'email')).toEqual(['sms'])
   })
 })
+
+describe('alert options', () => {
+  it('accepts a price target on its own and rejects invalid options', () => {
+    const none = { dipPercent: 0, risePercent: 0 }
+    expect(validateDraft(draft({ ...none, targetBelow: 90 }), [])).toBeNull()
+    expect(validateDraft(draft({ targetAbove: -1 }), [])).toBe('Price targets cannot be negative.')
+    expect(validateDraft(draft({ cooldownMinutes: -1 }), [])).toBe('The cooldown cannot be negative.')
+    expect(validateDraft(draft({ quietStart: '22:00' }), [])).toContain('start and the end')
+    expect(validateDraft(draft({ quietStart: '22:00', quietEnd: '07:00' }), [])).toBeNull()
+  })
+})

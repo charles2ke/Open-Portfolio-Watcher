@@ -3,7 +3,9 @@ import { MARKET_INDEX, MARKET_INDEX_NAME, getCompany } from '../universe'
 import { upcomingEarnings } from '../earnings'
 import { MACRO_CALENDAR, MACRO_SERIES, changeOver, latestValue, yieldCurveSpread } from '../macro'
 import { buildHoldings, riskMetrics } from '../risk'
-import { formatCurrency, formatNumber, formatPercent } from '../format'
+import { formatCurrency, formatNumber, formatPercent, NOT_AVAILABLE } from '../format'
+import { actionAffectedTickers, baseCurrency } from '../ledger'
+import { holdingValuationPrice } from '../netWorth'
 import { roundTo } from '../../lib/numbers'
 import type { Portfolio, ResearchAlert, ResearchReport, ResearchWatchlist } from '../types'
 import type { SavedScreen } from '../screener'
@@ -28,8 +30,34 @@ export function DashboardView({
   onOpenCompany,
   onNavigate,
 }: Props) {
-  const holdings = buildHoldings(portfolio.positions, portfolio.cash)
-  const totalValue = holdings.reduce((sum, holding) => sum + holding.value, 0)
+  const currency = baseCurrency(portfolio)
+  const actionAffected = actionAffectedTickers(portfolio)
+  const valuations = portfolio.positions.map((position) => {
+    const price = holdingValuationPrice(portfolio, position.ticker, actionAffected)
+    const value = price !== null && Number.isFinite(price.price) &&
+      price.price > 0 && price.currency === currency && Number.isFinite(position.quantity)
+      ? position.quantity * price.price
+      : null
+    return { position, value }
+  })
+  const supportedPositions = portfolio.positions.filter((position) => {
+    const company = getCompany(position.ticker)
+    return company !== undefined &&
+      company.security.currency === currency &&
+      !actionAffected.has(position.ticker) &&
+      portfolio.prices?.[position.ticker] === undefined
+  })
+  const omitted = [...new Set(valuations
+    .filter(({ value }) => value === null)
+    .map(({ position }) => position.ticker))]
+  const unsupportedRisk = [...new Set(portfolio.positions
+    .filter((position) => !supportedPositions.includes(position))
+    .map((position) => position.ticker))]
+  const holdings = buildHoldings(supportedPositions, portfolio.cash, currency)
+  const totalValue = omitted.length === 0
+    ? valuations.reduce((sum, { value }) => sum + value!, portfolio.cash)
+    : null
+  const riskUnavailable = totalValue === null || totalValue <= 0 || unsupportedRisk.length > 0
   const metrics = riskMetrics(holdings)
   const watchTickers = watchlists.flatMap((watchlist) => watchlist.tickers)
   const indexSeries = MARKET_INDEX.slice(-60).map((point) => point.close)
@@ -42,14 +70,29 @@ export function DashboardView({
       <Panel title="Portfolio value" subtitle={portfolio.name}>
         <MetricGrid
           items={[
-            { label: 'Total value', value: formatCurrency(roundTo(totalValue), 'USD', 0) },
+            { label: 'Total value', value: totalValue === null ? NOT_AVAILABLE : formatCurrency(roundTo(totalValue), currency, 0) },
             { label: 'Positions', value: String(portfolio.positions.length) },
-            { label: 'Cash', value: formatCurrency(portfolio.cash, 'USD', 0) },
-            { label: 'Portfolio beta', value: formatNumber(metrics.beta) },
-            { label: 'Annualised volatility', value: formatPercent(metrics.annualVolatility) },
-            { label: 'Max drawdown', value: formatPercent(metrics.maxDrawdown) },
+            { label: 'Cash', value: formatCurrency(portfolio.cash, currency, 0) },
+            { label: 'Portfolio beta', value: riskUnavailable ? NOT_AVAILABLE : formatNumber(metrics.beta) },
+            { label: 'Annualised volatility', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(metrics.annualVolatility) },
+            { label: 'Max drawdown', value: riskUnavailable ? NOT_AVAILABLE : formatPercent(metrics.maxDrawdown) },
           ]}
         />
+        {omitted.length > 0 ? (
+          <p className="dashboard__note">
+            Portfolio value and risk metrics are unavailable because these holdings cannot be valued in {currency}:{' '}
+            {omitted.join(', ')}.
+          </p>
+        ) : null}
+        {omitted.length === 0 && unsupportedRisk.length > 0 ? (
+          <p className="dashboard__note">
+            Portfolio risk metrics are unavailable because sample price histories do not support these holdings:{' '}
+            {unsupportedRisk.join(', ')}.
+          </p>
+        ) : null}
+        {totalValue !== null && totalValue <= 0 ? (
+          <p className="dashboard__note">Portfolio risk metrics require positive net value.</p>
+        ) : null}
         <button type="button" className="btn btn--ghost btn--sm" onClick={() => onNavigate('portfolio')}>
           Open portfolio
         </button>

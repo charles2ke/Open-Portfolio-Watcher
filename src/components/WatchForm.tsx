@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ALERT_CHANNELS, CHANNEL_LABELS, needsEmail, needsPhone } from '../lib/alerts'
+import { DEFAULT_COOLDOWN_MINUTES } from '../lib/alertHygiene'
 import { suggestTickers } from '../lib/tickers'
 import type { TickerInfo } from '../lib/tickers'
 import { toggleChannel, validateDraft } from '../lib/watchlist'
@@ -208,6 +209,64 @@ export function WatchForm({ watches, onAdd }: Props) {
           />
         </label>
       ) : null}
+
+      <details className="watch-form__more">
+        <summary>Price targets, cooldown and quiet hours</summary>
+        <div className="field-row">
+          <label className="field">
+            <span>Price at or below</span>
+            <input
+              name="targetBelow"
+              type="number"
+              min="0"
+              step="any"
+              value={draft.targetBelow ?? ''}
+              onChange={(event) => update('targetBelow', event.target.value === '' ? undefined : Number(event.target.value))}
+            />
+          </label>
+          <label className="field">
+            <span>Price at or above</span>
+            <input
+              name="targetAbove"
+              type="number"
+              min="0"
+              step="any"
+              value={draft.targetAbove ?? ''}
+              onChange={(event) => update('targetAbove', event.target.value === '' ? undefined : Number(event.target.value))}
+            />
+          </label>
+        </div>
+        <label className="field">
+          <span>Cooldown (minutes)</span>
+          <input
+            name="cooldownMinutes"
+            type="number"
+            min="0"
+            value={draft.cooldownMinutes ?? DEFAULT_COOLDOWN_MINUTES}
+            onChange={(event) => update('cooldownMinutes', Number(event.target.value))}
+          />
+        </label>
+        <div className="field-row">
+          <label className="field">
+            <span>Quiet from</span>
+            <input
+              name="quietStart"
+              type="time"
+              value={draft.quietStart ?? ''}
+              onChange={(event) => update('quietStart', event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Quiet until</span>
+            <input
+              name="quietEnd"
+              type="time"
+              value={draft.quietEnd ?? ''}
+              onChange={(event) => update('quietEnd', event.target.value)}
+            />
+          </label>
+        </div>
+      </details>
 
       {error ? (
         <p className="form-error" role="alert">

@@ -13,12 +13,12 @@ export interface QuoteSource {
   parse: (payload: unknown, symbol: string) => Quote | null
 }
 
-function record(value: unknown): Record<string, unknown> | null {
+export function record(value: unknown): Record<string, unknown> | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
   return value as Record<string, unknown>
 }
 
-function numeric(value: unknown): number | null {
+export function numeric(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (typeof value === 'string' && value.trim() !== '') {
     const parsed = Number(value)
@@ -31,17 +31,27 @@ function buildQuote(
   symbol: string,
   price: number,
   previousClose: number,
-  currency: string,
+  currency: string | null,
   series: number[],
+  asOf: string | null,
 ): Quote {
   return {
     symbol,
     price,
     previousClose,
     changePercent: roundTo(percentChange(previousClose, price)),
-    currency,
+    currency: currency ?? 'USD',
+    ...(currency === null ? { currencyAssumed: true } : {}),
     series,
+    ...(asOf === null ? {} : { asOf }),
   }
+}
+
+/** A calendar date in `YYYY-MM-DD` form, or `null` for anything else. */
+function isoDate(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const time = Date.parse(value)
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value) ? value : null
 }
 
 /**
@@ -57,7 +67,8 @@ export function parseFinnhub(payload: unknown, symbol: string): Quote | null {
   if (price === null || price === 0 || previousClose === null || previousClose === 0) return null
   const series = [previousClose, numeric(data.o), numeric(data.l), numeric(data.h), price]
     .filter((value): value is number => value !== null && value !== 0)
-  return buildQuote(symbol, price, previousClose, 'USD', series)
+  // The quote timestamp has no exchange timezone, so its trading date is unknown.
+  return buildQuote(symbol, price, previousClose, null, series, null)
 }
 
 /**
@@ -81,7 +92,7 @@ export function parseAlphaVantage(payload: unknown, symbol: string): Quote | nul
     numeric(quote['03. high']),
     price,
   ].filter((value): value is number => value !== null && value !== 0)
-  return buildQuote(symbol, price, previousClose, 'USD', series)
+  return buildQuote(symbol, price, previousClose, null, series, isoDate(quote['07. latest trading day']))
 }
 
 interface CustomPayload {
@@ -89,6 +100,7 @@ interface CustomPayload {
   previousClose?: unknown
   currency?: unknown
   series?: unknown
+  asOf?: unknown
 }
 
 /** The app's own quote contract, used by `VITE_QUOTE_API_URL` backends. */
@@ -101,8 +113,8 @@ export function parseCustom(payload: unknown, symbol: string): Quote | null {
     : []
   if (price === null || series.length === 0) return null
   const previousClose = typeof data.previousClose === 'number' ? data.previousClose : series[0]
-  const currency = typeof data.currency === 'string' ? data.currency : 'USD'
-  return buildQuote(symbol, price, previousClose, currency, series)
+  const currency = typeof data.currency === 'string' ? data.currency : null
+  return buildQuote(symbol, price, previousClose, currency, series, isoDate(data.asOf))
 }
 
 /**

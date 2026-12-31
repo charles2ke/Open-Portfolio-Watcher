@@ -12,6 +12,7 @@ const STATUS_LABELS = {
   sent: 'Sent',
   failed: 'Failed',
   skipped: 'In-app only',
+  held: 'Held',
 } as const
 
 export function AlertsPanel({ alerts, deliveries = {} }: Props) {
@@ -28,7 +29,7 @@ export function AlertsPanel({ alerts, deliveries = {} }: Props) {
             const delivery = deliveries[alertKey(alert)]
             return (
               <li
-                key={`${alert.symbol}-${alert.direction}`}
+                key={alertKey(alert)}
                 className={`alerts__item is-${alert.direction}`}
               >
                 {describeAlert(alert)}

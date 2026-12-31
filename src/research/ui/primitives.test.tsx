@@ -191,7 +191,7 @@ describe('Disclaimer', () => {
 describe('MODULES', () => {
   it('lists the navigation modules', () => {
     expect(MODULES.map((module) => module.id)).toContain('dashboard')
-    expect(MODULES).toHaveLength(9)
+    expect(MODULES).toHaveLength(10)
   })
 })
 

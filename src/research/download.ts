@@ -29,8 +29,11 @@ export function downloadXlsx(filename: string, contents: string): boolean {
  * which keeps the bundle free of a PDF rendering dependency.
  */
 export function printHtml(html: string): boolean {
-  const target = globalThis.open('', '_blank', 'noopener,noreferrer')
+  // Asking for `noopener` here would make `open` return null, so detach the
+  // same-origin document we generate ourselves instead.
+  const target = globalThis.open('', '_blank')
   if (!target) return false
+  target.opener = null
   target.document.write(html)
   target.document.close()
   target.focus()

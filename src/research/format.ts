@@ -2,6 +2,13 @@ import type { Provenance } from './types'
 
 /** Formatting helpers shared by every module that displays sourced data. */
 
+export function localDate(date = new Date()): string {
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export function formatCurrency(value: number, currency: string, decimals = 2): string {
   return `${value.toLocaleString('en-US', {
     minimumFractionDigits: decimals,

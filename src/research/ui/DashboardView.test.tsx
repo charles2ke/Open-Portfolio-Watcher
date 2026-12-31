@@ -93,8 +93,9 @@ describe('DashboardView', () => {
     await userEvent.click(watchButton)
     expect(onOpenCompany).toHaveBeenCalledWith('CNVX')
 
-    await userEvent.click(screen.getByRole('button', { name: 'VLGR' }))
-    expect(onOpenCompany).toHaveBeenCalledWith('VLGR')
+    for (const button of screen.getAllByRole('button', { name: 'ORBP' })) await userEvent.click(button)
+    expect(onOpenCompany).toHaveBeenCalledWith('ORBP')
+    expect(screen.getByText('Total value').parentElement).not.toHaveTextContent('Not available')
   })
 
   it('shows empty states when reports, screens and alerts are absent', () => {
@@ -112,5 +113,156 @@ describe('DashboardView', () => {
     })
     expect(screen.getByText('Portfolio value')).toBeInTheDocument()
     expect(document.querySelector('.provenance')).toBeInTheDocument()
+  })
+
+  it('uses the account currency for cash and total value', () => {
+    renderDashboard({
+      portfolio: { ...defaultPortfolio(), currency: 'EUR', positions: [], cash: 1250 },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('1,250 EUR')
+    expect(screen.getByText('Cash').parentElement).toHaveTextContent('1,250 EUR')
+  })
+
+  it('does not present a partial valuation or risk metrics as a full portfolio', () => {
+    renderDashboard({
+      portfolio: { ...defaultPortfolio(), positions: [{ ticker: 'UNPRICED', quantity: 3 }] },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText(/cannot be valued/)).toHaveTextContent('UNPRICED')
+  })
+
+  it('withholds the sample close for a surviving split-affected holding', () => {
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        cash: 0,
+        positions: [{ ticker: 'ARCL', quantity: 2 }],
+        transactions: [
+          { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy', quantity: 1, price: 100 },
+          { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+        ],
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText(/cannot be valued/)).toHaveTextContent('ARCL')
+  })
+
+  it('uses a manual quote observed after the split for an affected holding', () => {
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        cash: 0,
+        positions: [{ ticker: 'ARCL', quantity: 2 }],
+        transactions: [
+          { id: 'buy', date: '2025-06-02', ticker: 'ARCL', type: 'buy', quantity: 1, price: 100 },
+          { id: 'split', date: '2025-07-01', ticker: 'ARCL', type: 'split', quantity: 0, price: 0, ratio: 2 },
+        ],
+        prices: { ARCL: { price: 42, currency: 'USD', asOf: '2025-07-02', source: 'Test' } },
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('84 USD')
+  })
+
+  it('withholds the total when only part of the manual-price coverage is available', () => {
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        currency: 'EUR',
+        cash: 100,
+        positions: [{ ticker: 'REAL', quantity: 2 }, { ticker: 'MISSING', quantity: 1 }],
+        prices: {
+          REAL: { price: 50, currency: 'EUR', asOf: '2026-09-18', source: 'Entered by you' },
+        },
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText(/cannot be valued/)).toHaveTextContent('MISSING')
+    expect(screen.getByText(/cannot be valued/)).not.toHaveTextContent('REAL')
+  })
+
+  it('values manual account-currency prices without inventing risk histories', () => {
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        currency: 'EUR',
+        cash: 100,
+        positions: [{ ticker: 'REAL', quantity: 3 }, { ticker: 'ARCL', quantity: 2 }],
+        prices: {
+          REAL: { price: 50, currency: 'EUR', asOf: '2026-09-18', source: 'Entered by you' },
+          ARCL: { price: 80, currency: 'EUR', asOf: '2026-09-18', source: 'Entered by you' },
+        },
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('410 EUR')
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText(/sample price histories do not support/)).toHaveTextContent('REAL, ARCL')
+    expect(screen.queryByText(/cannot be valued/)).not.toBeInTheDocument()
+  })
+
+  it('does not combine an account-currency manual price with an unconverted foreign price', () => {
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        currency: 'EUR',
+        positions: [{ ticker: 'REAL', quantity: 3 }, { ticker: 'OTHR', quantity: 2 }],
+        prices: {
+          REAL: { price: 50, currency: 'EUR', asOf: '2026-09-18', source: 'Entered by you' },
+          OTHR: { price: 80, currency: 'USD', asOf: '2026-09-18', source: 'Entered by you' },
+        },
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText(/cannot be valued/)).toHaveTextContent('OTHR')
+    expect(screen.getByText(/cannot be valued/)).not.toHaveTextContent('REAL')
+  })
+
+  it('combines sample and manual valuations when both are in the account currency', () => {
+    const company = getCompany('ARCL')!
+    const price = company.prices[company.prices.length - 1].close
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        cash: 100,
+        positions: [{ ticker: 'ARCL', quantity: 1 }, { ticker: 'REAL', quantity: 2 }],
+        prices: {
+          REAL: { price: 50, currency: 'USD', asOf: '2026-09-18', source: 'Entered by you' },
+        },
+      },
+    })
+    expect(screen.getByText('Total value').parentElement).toHaveTextContent(
+      `${(price + 200).toLocaleString('en-US', { maximumFractionDigits: 0 })} USD`,
+    )
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent('Not available')
+  })
+
+  it.each([0, -100])('withholds risk metrics at net value %s', (netValue) => {
+    const company = getCompany('ARCL')!
+    const price = company.prices[company.prices.length - 1].close
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        positions: [{ ticker: 'ARCL', quantity: 1 }],
+        cash: -price + netValue,
+      },
+    })
+    expect(screen.getByText('Portfolio beta').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText('Annualised volatility').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText('Max drawdown').parentElement).toHaveTextContent('Not available')
+    expect(screen.getByText(/require positive net value/)).toBeInTheDocument()
+  })
+
+  it('retains risk metrics for negative cash with positive equity', () => {
+    const company = getCompany('ARCL')!
+    const price = company.prices[company.prices.length - 1].close
+    renderDashboard({
+      portfolio: {
+        ...defaultPortfolio(),
+        positions: [{ ticker: 'ARCL', quantity: 2 }],
+        cash: -price,
+      },
+    })
+    expect(screen.getByText('Portfolio beta').parentElement).not.toHaveTextContent('Not available')
+    expect(screen.queryByText(/require positive net value/)).not.toBeInTheDocument()
   })
 })

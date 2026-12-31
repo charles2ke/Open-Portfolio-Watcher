@@ -15,6 +15,7 @@ describe('parseFinnhub', () => {
       previousClose: 100,
       changePercent: 10,
       currency: 'USD',
+      currencyAssumed: true,
       series: [100, 101, 99, 112, 110],
     })
   })
@@ -53,6 +54,7 @@ describe('parseAlphaVantage', () => {
       previousClose: 100,
       changePercent: 10,
       currency: 'USD',
+      currencyAssumed: true,
       series: [100, 101, 99, 112, 110],
     })
   })
@@ -117,6 +119,24 @@ describe('parseCustom', () => {
     expect(parseCustom({ series: [1] }, 'MSFT')).toBeNull()
     expect(parseCustom({ price: 10 }, 'MSFT')).toBeNull()
     expect(parseCustom({ price: 10, series: [] }, 'MSFT')).toBeNull()
+  })
+})
+
+describe('quote observation dates', () => {
+  const alpha = (day: string) => ({ 'Global Quote': { '05. price': '110', '08. previous close': '100', '07. latest trading day': day } })
+
+  it('keeps the date each provider reports', () => {
+    expect(parseAlphaVantage(alpha('2026-09-18'), 'MSFT')?.asOf).toBe('2026-09-18')
+    expect(parseCustom({ price: 110, series: [110], asOf: '2026-09-18' }, 'MSFT')?.asOf).toBe('2026-09-18')
+  })
+
+  it('leaves the date unknown when it is missing or invalid', () => {
+    expect(parseFinnhub({ c: 110, pc: 100, t: 0 }, 'MSFT')).not.toHaveProperty('asOf')
+    expect(parseFinnhub({ c: 110, pc: 100, t: Date.parse('2026-07-01T20:00:00Z') / 1000 }, 'MSFT'))
+      .not.toHaveProperty('asOf')
+    for (const day of ['18/09/2026', '2026-02-30', '2026-99-99']) {
+      expect(parseAlphaVantage(alpha(day), 'MSFT')).not.toHaveProperty('asOf')
+    }
   })
 })
 

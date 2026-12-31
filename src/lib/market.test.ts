@@ -9,8 +9,10 @@ import {
   roundTo,
   syntheticQuote,
 } from './market'
+import { STORAGE_KEYS, readJSON, remove, writeJSON } from './storage'
 
 afterEach(() => {
+  localStorage.clear()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
@@ -93,24 +95,71 @@ describe('fetchQuote', () => {
   it('falls back when the response is not ok', async () => {
     vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }))
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
   })
 
   it('falls back when the payload is incomplete', async () => {
     vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }))
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
 
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 10, series: [] }) }),
     )
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
   })
 
   it('falls back when the request throws', async () => {
     vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
-    expect(await fetchQuote('MSFT')).toEqual(syntheticQuote('MSFT'))
+    expect(await fetchQuote('MSFT')).toEqual({ ...syntheticQuote('MSFT'), fallback: expect.stringContaining('Simulated') })
+  })
+
+  it('labels the last known price as stale when the provider stops answering', async () => {
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ price: 120, series: [100, 120] }) }))
+    const live = await fetchQuote('MSFT')
+    expect(live.fallback).toBeUndefined()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+    expect(await fetchQuote('msft')).toEqual({ ...live, fallback: expect.stringContaining('Stale') })
+  })
+
+  it('does not persist a live quote that resolves after sign-out', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    let resolveFetch!: (value: { ok: boolean; json: () => Promise<unknown> }) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+      resolveFetch = resolve
+    })))
+    const pending = fetchQuote('MSFT')
+    remove(STORAGE_KEYS.user)
+    resolveFetch({
+      ok: true,
+      json: async () => ({ price: 120, previousClose: 100, series: [100, 120] }),
+    })
+    await pending
+    expect(readJSON(STORAGE_KEYS.lastQuotes, {})).toEqual({})
+  })
+
+  it('does not let an old session write after sign-out and a new session starts', async () => {
+    vi.stubEnv('VITE_QUOTE_API_URL', 'https://api.example/quote/')
+    writeJSON(STORAGE_KEYS.user, { id: '1', name: 'Ada', email: '', provider: 'guest' })
+    let resolveFetch!: (value: { ok: boolean; json: () => Promise<unknown> }) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+      resolveFetch = resolve
+    })))
+    let session = 1
+    const pending = fetchQuote('MSFT', 0, () => session === 1)
+    remove(STORAGE_KEYS.user)
+    writeJSON(STORAGE_KEYS.user, { id: '2', name: 'Grace', email: '', provider: 'guest' })
+    session = 2
+    resolveFetch({
+      ok: true,
+      json: async () => ({ price: 125, previousClose: 100, series: [100, 125] }),
+    })
+    await pending
+    expect(readJSON(STORAGE_KEYS.lastQuotes, {})).toEqual({})
   })
 })

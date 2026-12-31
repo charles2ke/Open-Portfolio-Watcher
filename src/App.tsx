@@ -8,7 +8,9 @@ import { TickerCard } from './components/TickerCard'
 import { WatchForm } from './components/WatchForm'
 import { completeSignIn, loadUser, signIn, signOut } from './lib/auth'
 import { evaluateWatches } from './lib/alerts'
-import { alertKey, deliverAlerts } from './lib/notifications'
+import { forgetWatch, loadAlertState, planAlerts, saveAlertState } from './lib/alertHygiene'
+import type { AlertState } from './lib/alertHygiene'
+import { deliverAlerts } from './lib/notifications'
 import { fetchQuote } from './lib/market'
 import { applyTheme, initialTheme, nextTheme } from './lib/theme'
 import { createWatch, loadWatches, removeWatch, saveWatches } from './lib/watchlist'
@@ -30,7 +32,9 @@ export default function App() {
   const [tick, setTick] = useState(0)
   const [setupComplete, setSetupComplete] = useState(watches.length > 0)
   const [deliveries, setDeliveries] = useState<Record<string, AlertDelivery>>({})
-  const sentKeys = useRef<Set<string>>(new Set())
+  const alertState = useRef<AlertState>({})
+  const session = useRef(0)
+  const [restored, setRestored] = useState(0)
 
   useEffect(() => {
     applyTheme(theme)
@@ -44,7 +48,9 @@ export default function App() {
   useEffect(() => {
     if (!user || watches.length === 0) return
     let cancelled = false
-    void Promise.all(watches.map((watch) => fetchQuote(watch.symbol, tick))).then((results) => {
+    const startedIn = session.current
+    const isActive = () => !cancelled && session.current === startedIn && loadUser() !== null
+    void Promise.all(watches.map((watch) => fetchQuote(watch.symbol, tick, isActive))).then((results) => {
       if (cancelled) return
       setQuotes((current) => {
         const next = { ...current }
@@ -74,7 +80,20 @@ export default function App() {
     setQuotes({})
     setDeliveries({})
     setSetupComplete(false)
-    sentKeys.current.clear()
+    setRestored(0)
+    alertState.current = {}
+    session.current += 1
+  }, [])
+
+  const handleRestored = useCallback(() => {
+    session.current += 1
+    alertState.current = {}
+    setWatches(loadWatches())
+    setQuotes({})
+    setTheme(initialTheme())
+    setDeliveries({})
+    // Remounts the workspace so that every module reads the restored data.
+    setRestored((value) => value + 1)
   }, [])
 
   const handleSetupComplete = useCallback(() => {
@@ -85,36 +104,51 @@ export default function App() {
     setWatches((current) => [...current, createWatch(draft, newId())])
   }, [])
 
-  const handleRemove = useCallback((id: string) => {
-    setWatches((current) => removeWatch(current, id))
-  }, [])
+  const handleRemove = useCallback(
+    (id: string) => {
+      const removed = watches.filter((entry) => entry.id === id)
+      for (const watch of removed) {
+        alertState.current = forgetWatch(loadAlertState(alertState.current), watch)
+        saveAlertState(alertState.current)
+      }
+      setWatches((current) => removeWatch(current, id))
+      setQuotes((current) => {
+        const next = { ...current }
+        for (const watch of removed) delete next[watch.symbol]
+        return next
+      })
+    },
+    [watches],
+  )
 
   const alerts = useMemo(() => evaluateWatches(watches, quotes), [watches, quotes])
 
   useEffect(() => {
     if (!user) return
-    let cancelled = false
-    const sent = sentKeys.current
-    const previouslySent = new Set(sent)
-    for (const alert of alerts) sent.add(alertKey(alert))
-    void deliverAlerts(
-      alerts,
-      previouslySent,
-      import.meta.env as Record<string, string | undefined>,
-    ).then(
-      (results) => {
-        if (cancelled || results.length === 0) return
-        setDeliveries((current) => {
-          const next = { ...current }
-          for (const result of results) next[result.key] = result
-          return next
-        })
-      },
-    )
-    return () => {
-      cancelled = true
+    const startedIn = session.current
+    const record = (results: AlertDelivery[], replace: boolean) => {
+      if (results.length === 0) return
+      setDeliveries((current) => {
+        const next = { ...current }
+        for (const result of results) if (replace || !next[result.key]) next[result.key] = result
+        return next
+      })
     }
-  }, [user, alerts])
+    // Read from storage each time so a reload or a second tab does not send twice.
+    const plan = planAlerts(watches, alerts, quotes, loadAlertState(alertState.current), new Date())
+    alertState.current = plan.state
+    saveAlertState(plan.state)
+    record(plan.held, true)
+    // Keep showing "Sent" or "Failed" when this session already knows the outcome.
+    record(plan.notified, false)
+    void deliverAlerts(
+      plan.send,
+      new Set(),
+      import.meta.env as Record<string, string | undefined>,
+    ).then((results) => {
+      if (session.current === startedIn) record(results, true)
+    })
+  }, [user, watches, quotes, alerts])
 
   if (!user) return <LoginScreen onSignIn={handleSignIn} />
 
@@ -128,7 +162,15 @@ export default function App() {
         onToggleTheme={() => setTheme((current) => nextTheme(current))}
         onSignOut={handleSignOut}
       />
+      {restored > 0 ? (
+        <p className="status" role="status">
+          Backup restored.
+        </p>
+      ) : null}
       <ResearchWorkspace
+        key={restored}
+        initialModule={restored > 0 ? 'settings' : undefined}
+        onRestored={handleRestored}
         alertsSlot={
           <div className="layout">
             <div className="layout__side">
@@ -148,6 +190,7 @@ export default function App() {
                       key={watch.id}
                       watch={watch}
                       quote={quotes[watch.symbol]}
+                      deliveries={deliveries}
                       onRemove={handleRemove}
                     />
                   ))}
